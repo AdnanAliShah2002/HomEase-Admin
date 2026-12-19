@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
-import { ActiveTab } from './types';
+import { ActiveTab, Job } from './types';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { LoginView } from './components/auth/LoginView';
@@ -11,22 +12,22 @@ import { CategoryPricingView } from './components/categories/CategoryPricingView
 import { JobMonitoringView } from './components/jobs/JobMonitoringView';
 import { CustomerManagementView } from './components/customers/CustomerManagementView';
 import { IssueReportsView } from './components/issues/IssueReportsView';
-import { RatingsOverviewView } from './components/ratings/RatingsOverviewView';
-import { ThemeManagementView } from './components/themes/ThemeManagementView';
-import { SettingsModal } from './components/settings/SettingsModal';
-import { RefreshCw } from 'lucide-react';
+import { SystemHealthView } from './components/system/SystemHealthView';
 
 const AdminContent: React.FC = () => {
   const { admin, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('operations');
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [selectedJob, setSelectedJob] = useState<Job | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white">
-        <RefreshCw className="w-8 h-8 text-teal-400 animate-spin mb-3" />
-        <p className="text-sm font-semibold tracking-wide">Validating HomEase Admin Credentials...</p>
+      <div className="min-h-screen bg-[#F5F6F1] flex flex-col items-center justify-center text-[#141E1A]">
+        <RefreshCw className="w-7 h-7 text-[#183E34] animate-spin mb-3" />
+        <p className="text-xs font-semibold tracking-wide text-[#52605A]">
+          Verifying administrator session...
+        </p>
       </div>
     );
   }
@@ -35,73 +36,67 @@ const AdminContent: React.FC = () => {
     return <LoginView />;
   }
 
-  const handleNavigate = (tab: ActiveTab) => {
-    if (tab === 'settings') {
-      setIsSettingsOpen(true);
-    } else {
-      setActiveTab(tab);
-    }
-  };
-
-  const handleSelectProviderFromDashboard = (providerId: string) => {
+  const handleSelectProvider = (providerId: string) => {
     setSelectedProviderId(providerId);
     setActiveTab('providers');
   };
 
+  const handleSelectJob = (job: Job) => {
+    setSelectedJob(job);
+    setActiveTab('requests');
+  };
+
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden font-sans antialiased text-slate-900">
-      {/* Sidebar navigation */}
+    <div className="flex h-screen bg-[#F5F6F1] overflow-hidden text-[#141E1A]">
       <Sidebar
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if (tab === 'settings') {
-            setIsSettingsOpen(true);
-          } else {
-            setActiveTab(tab);
-            if (tab !== 'providers') {
-              setSelectedProviderId(null);
-            }
-          }
+          setActiveTab(tab);
+          if (tab !== 'providers') setSelectedProviderId(null);
+          if (tab !== 'requests') setSelectedJob(null);
         }}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Main App Container */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Sticky Header */}
-        <Header onOpenSettings={() => setIsSettingsOpen(true)} />
+        <Header
+          activeTab={activeTab}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
 
-        {/* Viewport Content Area */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-8">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="max-w-7xl mx-auto">
-            {activeTab === 'dashboard' && (
+            {activeTab === 'operations' && (
               <DashboardView
-                onNavigate={handleNavigate}
-                onSelectProvider={handleSelectProviderFromDashboard}
-                onSelectIssue={() => setActiveTab('issues')}
+                onNavigate={setActiveTab}
+                onSelectProvider={handleSelectProvider}
+                onSelectJob={handleSelectJob}
               />
+            )}
+
+            {activeTab === 'requests' && (
+              <JobMonitoringView initialSelectedJob={selectedJob} />
             )}
 
             {activeTab === 'providers' && (
               <ProviderManagementView initialSelectedId={selectedProviderId} />
             )}
 
-            {activeTab === 'categories' && <CategoryPricingView />}
+            {activeTab === 'customers' && (
+              <CustomerManagementView onSelectJob={handleSelectJob} />
+            )}
 
-            {activeTab === 'jobs' && <JobMonitoringView />}
+            {activeTab === 'exceptions' && (
+              <IssueReportsView onSelectJob={handleSelectJob} />
+            )}
 
-            {activeTab === 'customers' && <CustomerManagementView />}
+            {activeTab === 'pricing' && <CategoryPricingView />}
 
-            {activeTab === 'issues' && <IssueReportsView />}
-
-            {activeTab === 'ratings' && <RatingsOverviewView />}
-
-            {activeTab === 'themes' && <ThemeManagementView />}
+            {activeTab === 'system_health' && <SystemHealthView />}
           </div>
         </main>
       </div>
-
-      {/* Supabase & SQL Setup Modal */}
-      {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
     </div>
   );
 };

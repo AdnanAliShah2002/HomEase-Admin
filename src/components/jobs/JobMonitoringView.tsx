@@ -1,363 +1,370 @@
 import React, { useState, useMemo } from 'react';
-import {
-  Search,
-  Filter,
-  Eye,
-  AlertTriangle,
-  Briefcase,
-  Clock,
-  MapPin,
-  Phone,
-  User,
-  CheckCircle2,
-} from 'lucide-react';
-import { Job, JobStatus } from '../../types';
+import { Search, Eye, AlertTriangle, MapPin } from 'lucide-react';
+import { BookingType, Job, JobStatus } from '../../types';
 import { useData } from '../../context/DataContext';
+import {
+  ACTIVE_VERTICAL_SLUGS,
+  JOB_STATUS_ORDER,
+  formatBookingTypeLabel,
+  formatCurrencyPkr,
+  formatJobStatusLabel,
+  formatRelativeAge,
+  isJobDelayed,
+  needsQuoteApproval,
+  normalizeCategorySlug,
+  resolveCategoryDisplayName,
+} from '../../lib/domain';
 import { StatusBadge } from '../common/StatusBadge';
 import { JobDetailModal } from './JobDetailModal';
 
-export const JobMonitoringView: React.FC = () => {
-  const { jobs, categories } = useData();
+interface JobMonitoringViewProps {
+  initialSelectedJob?: Job | null;
+}
+
+export const JobMonitoringView: React.FC<JobMonitoringViewProps> = ({
+  initialSelectedJob = null,
+}) => {
+  const { jobs, categories, loading } = useData();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<JobStatus | 'all'>('all');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [selectedCity, setSelectedCity] = useState<string>('all');
-  const [onlyStuck, setOnlyStuck] = useState(false);
-  const [activeJob, setActiveJob] = useState<Job | null>(null);
+  const [selectedVertical, setSelectedVertical] = useState<string>('all');
+  const [selectedBookingType, setSelectedBookingType] = useState<BookingType | 'all'>('all');
+  const [selectedCityArea, setSelectedCityArea] = useState<string>('all');
+  const [onlyDelayed, setOnlyDelayed] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(initialSelectedJob?.id ?? null);
 
-  // Available cities
-  const cities = useMemo(() => {
-    return Array.from(new Set(jobs.map((j) => j.city).filter(Boolean))).sort();
-  }, [jobs]);
+  const activeJob = useMemo(
+    () => (activeJobId ? jobs.find((j) => j.id === activeJobId) ?? initialSelectedJob ?? null : null),
+    [activeJobId, initialSelectedJob, jobs]
+  );
 
-  // Check 24 hours threshold for stuck searching jobs
-  const twentyFourHoursAgo = useMemo(() => {
-    return Date.now() - 24 * 60 * 60 * 1000;
-  }, []);
+  const cityAreas = useMemo(
+    () => Array.from(new Set(jobs.map((j) => j.city_area).filter(Boolean))).sort(),
+    [jobs]
+  );
+
+  const delayedCount = useMemo(() => jobs.filter((j) => isJobDelayed(j)).length, [jobs]);
 
   const filteredJobs = useMemo(() => {
     return jobs.filter((job) => {
-      // Status filter
-      if (selectedStatus !== 'all' && job.status !== selectedStatus) {
-        return false;
-      }
+      if (selectedStatus !== 'all' && job.status !== selectedStatus) return false;
+      if (selectedBookingType !== 'all' && job.booking_type !== selectedBookingType) return false;
 
-      // Category filter
-      if (
-        selectedCategory !== 'all' &&
-        job.category_id !== selectedCategory &&
-        job.category_name !== selectedCategory
-      ) {
-        return false;
-      }
-
-      // City filter
-      if (selectedCity !== 'all' && job.city.toLowerCase() !== selectedCity.toLowerCase()) {
-        return false;
-      }
-
-      // Only stuck filter
-      if (onlyStuck) {
-        const isStuck =
-          job.status === 'searching' &&
-          new Date(job.created_at).getTime() < twentyFourHoursAgo;
-        if (!isStuck) return false;
-      }
-
-      // Search query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesId = job.id.toLowerCase().includes(q);
-        const matchesTitle = job.title.toLowerCase().includes(q);
-        const matchesCustomer = job.customer_name.toLowerCase().includes(q);
-        const matchesProvider = job.provider_name?.toLowerCase().includes(q) || false;
-        const matchesCity = job.city.toLowerCase().includes(q);
-        if (!matchesId && !matchesTitle && !matchesCustomer && !matchesProvider && !matchesCity) {
+      if (selectedVertical !== 'all') {
+        const jobSlug = normalizeCategorySlug(job.category_id || job.category);
+        if (selectedVertical === 'legacy') {
+          if ((ACTIVE_VERTICAL_SLUGS as readonly string[]).includes(jobSlug)) return false;
+        } else if (jobSlug !== selectedVertical) {
           return false;
         }
       }
 
+      if (
+        selectedCityArea !== 'all' &&
+        job.city_area.toLowerCase() !== selectedCityArea.toLowerCase()
+      ) {
+        return false;
+      }
+
+      if (onlyDelayed && !isJobDelayed(job)) return false;
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hit =
+          job.id.toLowerCase().includes(q) ||
+          job.service_title.toLowerCase().includes(q) ||
+          job.customer_name.toLowerCase().includes(q) ||
+          job.customer_phone.toLowerCase().includes(q) ||
+          (job.provider_name?.toLowerCase().includes(q) ?? false) ||
+          job.city_area.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+
       return true;
     });
-  }, [jobs, selectedStatus, selectedCategory, selectedCity, onlyStuck, searchQuery, twentyFourHoursAgo]);
-
-  const stuckCount = jobs.filter(
-    (j) => j.status === 'searching' && new Date(j.created_at).getTime() < twentyFourHoursAgo
-  ).length;
+  }, [
+    jobs,
+    onlyDelayed,
+    searchQuery,
+    selectedBookingType,
+    selectedCityArea,
+    selectedStatus,
+    selectedVertical,
+  ]);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <span>Job Monitoring & Dispatch Telemetry</span>
-            {stuckCount > 0 && (
-              <span className="bg-rose-100 text-rose-800 text-xs px-2.5 py-0.5 rounded-full border border-rose-300 font-bold flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3" />
-                {stuckCount} Stuck in Searching
-              </span>
-            )}
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Monitor real-time customer bookings, provider offers, match latency, and track disputes or stuck requests.
-          </p>
+    <div className="space-y-5 pb-10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h2 className="text-lg font-bold text-[#141E1A] tracking-tight">
+            Service Requests
+          </h2>
+          {delayedCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-200">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>{delayedCount} delayed</span>
+            </span>
+          )}
         </div>
-
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500 font-medium">
-            Showing <strong className="text-slate-900">{filteredJobs.length}</strong> of {jobs.length} jobs
-          </span>
+        <div className="text-xs text-[#52605A] font-medium tabular-nums">
+          Showing <strong className="text-[#141E1A]">{filteredJobs.length}</strong> of {jobs.length}
         </div>
       </div>
 
-      {/* Filter Tabs (Job Status) */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
-        {[
-          { id: 'all', label: 'All Jobs' },
-          { id: 'searching', label: 'Searching Provider', badge: jobs.filter((j) => j.status === 'searching').length },
-          { id: 'accepted', label: 'Accepted', badge: jobs.filter((j) => j.status === 'accepted').length },
-          { id: 'in_progress', label: 'In Progress', badge: jobs.filter((j) => j.status === 'in_progress').length },
-          { id: 'awaiting_confirmation', label: 'Awaiting Confirm', badge: jobs.filter((j) => j.status === 'awaiting_confirmation').length },
-          { id: 'completed', label: 'Completed', badge: jobs.filter((j) => j.status === 'completed').length },
-          { id: 'cancelled', label: 'Cancelled', badge: jobs.filter((j) => j.status === 'cancelled').length },
-        ].map((tab) => {
-          const isActive = selectedStatus === tab.id;
+      {/* Authoritative 8-status filter strip */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setSelectedStatus('all')}
+          className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            selectedStatus === 'all'
+              ? 'bg-[#183E34] text-white'
+              : 'bg-white border border-[#DDE2D8] text-[#52605A] hover:text-[#141E1A]'
+          }`}
+        >
+          All ({jobs.length})
+        </button>
+        {JOB_STATUS_ORDER.map((status) => {
+          const count = jobs.filter((j) => j.status === status).length;
+          const active = selectedStatus === status;
           return (
             <button
-              key={tab.id}
-              onClick={() => setSelectedStatus(tab.id as any)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
-                isActive
-                  ? 'bg-teal-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              key={status}
+              type="button"
+              onClick={() => setSelectedStatus(status)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
+                active
+                  ? 'bg-[#183E34] text-white'
+                  : 'bg-white border border-[#DDE2D8] text-[#52605A] hover:text-[#141E1A]'
               }`}
             >
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                    isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
+              <span>{formatJobStatusLabel(status)}</span>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                  active ? 'bg-white/20 text-white' : 'bg-[#F0F2EC] text-[#141E1A]'
+                }`}
+              >
+                {count}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Filter Controls Row */}
-      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+      {/* Filter Controls */}
+      <div className="bg-white p-3.5 rounded-2xl border border-[#DDE2D8] shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
         <div className="lg:col-span-4 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-[#708078] absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Search by Job ID, customer, provider..."
+            placeholder="Search ID, service title, customer, technician, area..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-600 focus:border-teal-600 placeholder:text-slate-400"
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#183E34]/20 focus:border-[#183E34]"
           />
         </div>
 
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-2">
           <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="w-full py-1.5 px-3 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-600 focus:border-teal-600 text-slate-700"
+            value={selectedVertical}
+            onChange={(e) => setSelectedVertical(e.target.value)}
+            className="w-full py-1.5 px-3 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl text-[#141E1A]"
           >
-            <option value="all">All Service Categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+            <option value="all">All verticals</option>
+            {ACTIVE_VERTICAL_SLUGS.map((slug) => (
+              <option key={slug} value={slug}>
+                {resolveCategoryDisplayName(slug, categories)}
               </option>
             ))}
+            <option value="legacy">Historical legacy</option>
           </select>
         </div>
 
         <div className="lg:col-span-2">
           <select
-            value={selectedCity}
-            onChange={(e) => setSelectedCity(e.target.value)}
-            className="w-full py-1.5 px-3 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-600 focus:border-teal-600 text-slate-700"
+            value={selectedBookingType}
+            onChange={(e) => setSelectedBookingType(e.target.value as BookingType | 'all')}
+            className="w-full py-1.5 px-3 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl text-[#141E1A]"
           >
-            <option value="all">All Cities</option>
-            {cities.map((city) => (
-              <option key={city} value={city}>
-                {city}
+            <option value="all">All booking modes</option>
+            <option value="instant">Instant Fixed</option>
+            <option value="diagnostic">Diagnostic Visit</option>
+            <option value="custom_quote">Custom Quote</option>
+          </select>
+        </div>
+
+        <div className="lg:col-span-2">
+          <select
+            value={selectedCityArea}
+            onChange={(e) => setSelectedCityArea(e.target.value)}
+            className="w-full py-1.5 px-3 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl text-[#141E1A]"
+          >
+            <option value="all">All areas</option>
+            {cityAreas.map((area) => (
+              <option key={area} value={area}>
+                {area}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="lg:col-span-3 flex items-center">
-          <label className="flex items-center gap-2 text-xs font-semibold text-rose-800 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 cursor-pointer w-full">
+        <div className="lg:col-span-2 flex items-center">
+          <label className="w-full flex items-center gap-2 px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/70 text-xs font-semibold text-amber-950 cursor-pointer">
             <input
               type="checkbox"
-              checked={onlyStuck}
-              onChange={(e) => setOnlyStuck(e.target.checked)}
-              className="w-4 h-4 text-rose-600 rounded border-rose-300 focus:ring-rose-500"
+              checked={onlyDelayed}
+              onChange={(e) => setOnlyDelayed(e.target.checked)}
+              className="w-3.5 h-3.5 accent-[#183E34]"
             />
-            <span>Filter Stuck in Searching (&gt;24h)</span>
+            <span>Delayed only</span>
           </label>
         </div>
       </div>
 
-      {/* Jobs Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      {/* Table */}
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[10px] font-bold tracking-wider">
-                <th className="py-3 px-4">Job Reference & Title</th>
-                <th className="py-3 px-4">Category</th>
+              <tr className="bg-[#F9FAF6] text-[#52605A] border-b border-[#E4E8DF] uppercase text-[10px] font-bold tracking-wider">
+                <th className="py-3 px-4">Request</th>
+                <th className="py-3 px-4">Vertical & Mode</th>
                 <th className="py-3 px-4">Customer</th>
-                <th className="py-3 px-4">Matched Provider</th>
+                <th className="py-3 px-4">Technician</th>
                 <th className="py-3 px-4">Offers</th>
-                <th className="py-3 px-4">Customer Asking</th>
-                <th className="py-3 px-4">Final Price</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Created Date</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-4">Budget / Quote / Agreed</th>
+                <th className="py-3 px-4">Lifecycle</th>
+                <th className="py-3 px-4">Updated</th>
+                <th className="py-3 px-4 text-right">Detail</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredJobs.length === 0 ? (
+            <tbody className="divide-y divide-[#EFF2EA]">
+              {loading && jobs.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-500 text-xs">
-                    No jobs found matching your filters.
+                  <td colSpan={9} className="py-12 text-center text-xs text-[#52605A]">
+                    Loading authoritative service requests...
+                  </td>
+                </tr>
+              ) : filteredJobs.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-xs text-[#52605A]">
+                    No service requests match the current filters.
                   </td>
                 </tr>
               ) : (
                 filteredJobs.map((job) => {
-                  const isStuck =
-                    job.status === 'searching' &&
-                    new Date(job.created_at).getTime() < twentyFourHoursAgo;
-
+                  const delayed = isJobDelayed(job);
+                  const quotePending = needsQuoteApproval(job);
                   return (
                     <tr
                       key={job.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isStuck ? 'bg-amber-50/30' : ''
+                      onClick={() => setActiveJobId(job.id)}
+                      className={`hover:bg-[#F9FAF6] transition-colors cursor-pointer ${
+                        delayed ? 'bg-amber-50/30' : ''
                       }`}
                     >
-                      {/* Reference & Title */}
                       <td className="py-3 px-4">
-                        <div
-                          className="cursor-pointer group"
-                          onClick={() => setActiveJob(job)}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200">
-                              {job.id}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10px] font-semibold text-[#183E34] bg-[#EEF4F0] px-1.5 py-0.5 rounded border border-[#D4DFD5]">
+                            {job.id.slice(0, 8)}
+                          </span>
+                          {delayed && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
+                              DELAYED
                             </span>
-                            {isStuck && (
-                              <span className="bg-rose-100 text-rose-800 font-bold text-[9px] px-1 py-0.2 rounded border border-rose-300">
-                                STUCK
-                              </span>
-                            )}
-                          </div>
-                          <div className="font-bold text-slate-900 group-hover:text-teal-700 transition-colors mt-0.5 line-clamp-1 max-w-[200px]">
-                            {job.title}
-                          </div>
-                          <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                            <MapPin className="w-2.5 h-2.5" />
-                            <span>{job.city}</span>
-                          </div>
+                          )}
+                          {quotePending && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 border border-violet-200">
+                              QUOTE PENDING
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-bold text-[#141E1A] mt-1 line-clamp-1 max-w-[220px]">
+                          {job.service_title}
+                        </div>
+                        <div className="text-[11px] text-[#52605A] flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate max-w-[180px]">{job.city_area || '—'}</span>
                         </div>
                       </td>
 
-                      {/* Category */}
-                      <td className="py-3 px-4 font-semibold text-slate-700 text-[11px]">
-                        {job.category_name}
-                      </td>
-
-                      {/* Customer */}
                       <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900">
-                          {job.customer_name}
+                        <div className="font-semibold text-[#141E1A]">
+                          {resolveCategoryDisplayName(job.category_id || job.category, categories)}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-500">
-                          {job.customer_phone}
+                        <div className="text-[10px] text-[#5C7C6B] font-semibold mt-0.5">
+                          {formatBookingTypeLabel(job.booking_type)}
                         </div>
                       </td>
 
-                      {/* Matched Provider */}
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#141E1A]">{job.customer_name}</div>
+                        <div className="font-mono text-[11px] text-[#52605A]">
+                          {job.customer_phone || '—'}
+                        </div>
+                      </td>
+
                       <td className="py-3 px-4">
                         {job.provider_name ? (
-                          <div>
-                            <div className="font-bold text-slate-900">
-                              {job.provider_name}
+                          <>
+                            <div className="font-semibold text-[#141E1A]">{job.provider_name}</div>
+                            <div className="font-mono text-[11px] text-[#52605A]">
+                              {job.provider_phone || '—'}
                             </div>
-                            <div className="font-mono text-[10px] text-slate-500">
-                              {job.provider_phone}
-                            </div>
+                          </>
+                        ) : (
+                          <span className="text-[#78867F] italic">Unassigned</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 font-mono tabular-nums text-[#141E1A]">
+                        {job.offers_count}
+                      </td>
+
+                      <td className="py-3 px-4 font-mono tabular-nums space-y-0.5">
+                        <div className="text-[11px] text-[#52605A]">
+                          Budget: {formatCurrencyPkr(job.budget_rs)}
+                        </div>
+                        {job.quoted_repair_price_rs ? (
+                          <div className="text-[11px] text-violet-900 font-semibold">
+                            Quote: {formatCurrencyPkr(job.quoted_repair_price_rs)}
+                            {job.quote_approved_at ? ' ✓' : ' (pending)'}
                           </div>
-                        ) : (
-                          <span className="text-slate-400 italic text-[11px]">
-                            None matched yet
-                          </span>
+                        ) : null}
+                        {job.agreed_price_rs > 0 && (
+                          <div className="font-bold text-[#183E34]">
+                            Agreed: {formatCurrencyPkr(job.agreed_price_rs)}
+                          </div>
                         )}
                       </td>
 
-                      {/* Offers */}
-                      <td className="py-3 px-4 font-mono font-semibold text-slate-800">
-                        {job.offers_count} {job.offers_count === 1 ? 'quote' : 'quotes'}
-                      </td>
-
-                      {/* Customer Asking Price */}
                       <td className="py-3 px-4">
-                        {job.customer_asking_price ? (
-                          <span className="font-mono text-slate-700 font-medium">
-                            PKR {job.customer_asking_price.toLocaleString()}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-[11px]">—</span>
-                        )}
+                        <StatusBadge
+                          status={job.status}
+                          pulse={
+                            job.status === 'in_progress' ||
+                            job.status === 'on_the_way' ||
+                            job.status === 'arrived'
+                          }
+                        />
                       </td>
 
-                      {/* Final Price */}
-                      <td className="py-3 px-4">
-                        {job.final_price ? (
-                          <span className="font-mono font-bold text-teal-900">
-                            PKR {job.final_price.toLocaleString()}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-[11px]">—</span>
-                        )}
+                      <td className="py-3 px-4 text-[11px] text-[#52605A] font-mono">
+                        {formatRelativeAge(job.status_updated_at || job.created_at)}
                       </td>
 
-                      {/* Status */}
-                      <td className="py-3 px-4">
-                        <StatusBadge status={job.status} size="sm" pulse={job.status === 'in_progress'} />
-                      </td>
-
-                      {/* Created Date */}
-                      <td className="py-3 px-4 text-slate-600 text-[11px]">
-                        <div>
-                          {new Date(job.created_at).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                          })}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          {new Date(job.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </div>
-                      </td>
-
-                      {/* Action */}
                       <td className="py-3 px-4 text-right">
                         <button
-                          onClick={() => setActiveJob(job)}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md border border-slate-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveJobId(job.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#183E34] bg-[#F4F7F3] hover:bg-[#E7EFE8] border border-[#D4DFD5] cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5 text-slate-500" />
-                          <span>View Detail</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Inspect</span>
                         </button>
                       </td>
                     </tr>
@@ -369,10 +376,7 @@ export const JobMonitoringView: React.FC = () => {
         </div>
       </div>
 
-      {/* Detail Drawer Modal */}
-      {activeJob && (
-        <JobDetailModal job={activeJob} onClose={() => setActiveJob(null)} />
-      )}
+      {activeJob && <JobDetailModal job={activeJob} onClose={() => setActiveJobId(null)} />}
     </div>
   );
 };

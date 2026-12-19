@@ -1,230 +1,279 @@
-import React, { useState } from 'react';
-import {
-  AlertTriangle,
-  CheckCircle,
-  Clock,
-  User,
-  Phone,
-  Search,
-  FileText,
-  CheckCircle2,
-  ShieldAlert,
-} from 'lucide-react';
-import { IssueReport, IssueStatus } from '../../types';
+import React, { useState, useMemo } from 'react';
+import { Search, FileText, ExternalLink } from 'lucide-react';
+import { IssueReport, Job, JobDispute } from '../../types';
 import { useData } from '../../context/DataContext';
 import { StatusBadge } from '../common/StatusBadge';
 import { ResolveIssueModal } from './ResolveIssueModal';
 
-export const IssueReportsView: React.FC = () => {
-  const { issueReports } = useData();
+export type UnifiedException =
+  | { source: 'job_disputes'; record: JobDispute }
+  | { source: 'issue_reports'; record: IssueReport };
 
-  const [selectedStatus, setSelectedStatus] = useState<IssueStatus | 'all'>('all');
+interface IssueReportsViewProps {
+  onSelectJob?: (job: Job) => void;
+}
+
+export const IssueReportsView: React.FC<IssueReportsViewProps> = ({ onSelectJob }) => {
+  const { jobDisputes, issueReports, jobs, resolveAdminLabel, loading } = useData();
+
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'job_disputes' | 'issue_reports'>('all');
+  const [bucketFilter, setBucketFilter] = useState<'all' | 'open' | 'in_review' | 'closed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeIssue, setActiveIssue] = useState<IssueReport | null>(null);
+  const [activeException, setActiveException] = useState<UnifiedException | null>(null);
 
-  const filteredIssues = issueReports.filter((issue) => {
-    if (selectedStatus !== 'all' && issue.status !== selectedStatus) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchesReporter = issue.reporter_name.toLowerCase().includes(q);
-      const matchesPhone = issue.reporter_phone.toLowerCase().includes(q);
-      const matchesCategory = issue.category.toLowerCase().includes(q);
-      const matchesDesc = issue.description.toLowerCase().includes(q);
-      const matchesJob = issue.job_id?.toLowerCase().includes(q) || false;
-      if (!matchesReporter && !matchesPhone && !matchesCategory && !matchesDesc && !matchesJob) {
+  const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
+
+  const combined: UnifiedException[] = useMemo(() => {
+    const items: UnifiedException[] = [
+      ...jobDisputes.map((record) => ({ source: 'job_disputes' as const, record })),
+      ...issueReports.map((record) => ({ source: 'issue_reports' as const, record })),
+    ];
+    return items.sort(
+      (a, b) =>
+        new Date(b.record.created_at).getTime() - new Date(a.record.created_at).getTime()
+    );
+  }, [issueReports, jobDisputes]);
+
+  const filtered = useMemo(() => {
+    return combined.filter((item) => {
+      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
+      const st = item.record.status;
+      if (bucketFilter === 'open' && st !== 'open') return false;
+      if (bucketFilter === 'in_review' && st !== 'under_review' && st !== 'investigating') {
         return false;
       }
-    }
-    return true;
-  });
+      if (bucketFilter === 'closed' && st !== 'resolved' && st !== 'dismissed') return false;
 
-  const counts = {
-    all: issueReports.length,
-    open: issueReports.filter((i) => i.status === 'open').length,
-    investigating: issueReports.filter((i) => i.status === 'investigating').length,
-    resolved: issueReports.filter((i) => i.status === 'resolved').length,
-  };
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const linkedJob = item.record.job_id ? jobById.get(item.record.job_id) : undefined;
+        const hit =
+          item.record.id.toLowerCase().includes(q) ||
+          item.record.category.toLowerCase().includes(q) ||
+          item.record.description.toLowerCase().includes(q) ||
+          (item.record.job_id?.toLowerCase().includes(q) ?? false) ||
+          (linkedJob?.service_title.toLowerCase().includes(q) ?? false) ||
+          (item.source === 'issue_reports' &&
+            (item.record.reporter_name.toLowerCase().includes(q) ||
+              item.record.reporter_phone.toLowerCase().includes(q)));
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [bucketFilter, combined, jobById, searchQuery, sourceFilter]);
+
+  const counts = useMemo(() => {
+    return {
+      all: combined.length,
+      open: combined.filter((x) => x.record.status === 'open').length,
+      inReview: combined.filter(
+        (x) => x.record.status === 'under_review' || x.record.status === 'investigating'
+      ).length,
+      closed: combined.filter(
+        (x) => x.record.status === 'resolved' || x.record.status === 'dismissed'
+      ).length,
+    };
+  }, [combined]);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-5 pb-10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <span>Customer & Provider Issue Reports</span>
-            {counts.open > 0 && (
-              <span className="bg-rose-100 text-rose-800 text-xs px-2.5 py-0.5 rounded-full border border-rose-300 font-bold">
-                {counts.open} Open Disputes
-              </span>
-            )}
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Submitted from the mobile app's "Report an issue" mechanism. Investigate claims, track provider misconduct, and append auditable resolution notes.
+          <h2 className="text-lg font-bold text-[#141E1A] tracking-tight">
+            Exceptions & Disputes
+          </h2>
+          <p className="text-xs text-[#52605A]">
+            Combined human-in-the-loop triage for <code className="font-mono">job_disputes</code> and{' '}
+            <code className="font-mono">issue_reports</code>
           </p>
         </div>
-
-        <div className="text-xs text-slate-500 font-medium">
-          Total Reports: <strong className="text-slate-900">{issueReports.length}</strong>
+        <div className="text-xs text-[#52605A] tabular-nums">
+          Open: <strong className="text-rose-700">{counts.open}</strong> · In review:{' '}
+          <strong className="text-amber-800">{counts.inReview}</strong> · Total: {counts.all}
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
-        {[
-          { id: 'all', label: 'All Reports', count: counts.all },
-          { id: 'open', label: 'Open / Unresolved', count: counts.open, highlight: true },
-          { id: 'investigating', label: 'Under Investigation', count: counts.investigating },
-          { id: 'resolved', label: 'Resolved Tickets', count: counts.resolved },
-        ].map((tab) => {
-          const isActive = selectedStatus === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setSelectedStatus(tab.id as any)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 cursor-pointer ${
-                isActive
-                  ? 'bg-teal-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                  isActive
-                    ? 'bg-white/20 text-white'
-                    : tab.highlight && tab.count > 0
-                    ? 'bg-rose-100 text-rose-800'
-                    : 'bg-slate-200 text-slate-700'
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {(
+            [
+              { id: 'all', label: 'All exceptions', count: counts.all },
+              { id: 'open', label: 'Open', count: counts.open },
+              { id: 'in_review', label: 'Under review', count: counts.inReview },
+              { id: 'closed', label: 'Resolved / Dismissed', count: counts.closed },
+            ] as const
+          ).map((tab) => {
+            const active = bucketFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setBucketFilter(tab.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-[#183E34] text-white'
+                    : 'bg-white border border-[#DDE2D8] text-[#52605A] hover:text-[#141E1A]'
                 }`}
               >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
+                <span>{tab.label}</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 rounded-full ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#F0F2EC] text-[#141E1A]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={sourceFilter}
+            onChange={(e) =>
+              setSourceFilter(e.target.value as 'all' | 'job_disputes' | 'issue_reports')
+            }
+            className="py-1.5 px-3 text-xs bg-white border border-[#CFD6C8] rounded-xl text-[#141E1A]"
+          >
+            <option value="all">Both tables</option>
+            <option value="job_disputes">job_disputes ({jobDisputes.length})</option>
+            <option value="issue_reports">issue_reports ({issueReports.length})</option>
+          </select>
+        </div>
       </div>
 
-      {/* Search Input */}
-      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
+      <div className="bg-white p-3.5 rounded-2xl border border-[#DDE2D8] shadow-2xs">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-[#708078] absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Search reports by complainant name, phone, category, or job ID..."
+            placeholder="Search dispute category, description, job ID, or reporter..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-600 focus:border-teal-600 placeholder:text-slate-400"
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#183E34]/20 focus:border-[#183E34]"
           />
         </div>
       </div>
 
-      {/* Issues Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[10px] font-bold tracking-wider">
-                <th className="py-3 px-4">Ticket ID & Time</th>
-                <th className="py-3 px-4">Complainant</th>
-                <th className="py-3 px-4">Category & Job Ref</th>
-                <th className="py-3 px-4">Complaint Details</th>
+              <tr className="bg-[#F9FAF6] text-[#52605A] border-b border-[#E4E8DF] uppercase text-[10px] font-bold tracking-wider">
+                <th className="py-3 px-4">Source & ID</th>
+                <th className="py-3 px-4">Reporter & Job</th>
+                <th className="py-3 px-4">Category & Narrative</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Resolution Note</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-4">Resolution & Reviewer UUID</th>
+                <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredIssues.length === 0 ? (
+            <tbody className="divide-y divide-[#EFF2EA]">
+              {loading && combined.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500 text-xs">
-                    No issue reports found matching your filter.
+                  <td colSpan={6} className="py-12 text-center text-xs text-[#52605A]">
+                    Loading disputes and issue reports...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-xs text-[#52605A]">
+                    No exceptions match the current filters.
                   </td>
                 </tr>
               ) : (
-                filteredIssues.map((issue) => {
-                  const isOpen = issue.status === 'open';
+                filtered.map((item) => {
+                  const rec = item.record;
+                  const linkedJob = rec.job_id ? jobById.get(rec.job_id) : undefined;
+                  const note =
+                    item.source === 'job_disputes'
+                      ? item.record.resolution_note
+                      : item.record.internal_note;
+
                   return (
-                    <tr
-                      key={issue.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isOpen ? 'bg-rose-50/20' : ''
-                      }`}
-                    >
-                      {/* Ticket & Time */}
+                    <tr key={`${item.source}:${rec.id}`} className="hover:bg-[#F9FAF6]">
                       <td className="py-3 px-4">
-                        <span className="font-mono text-xs font-bold text-slate-900 block">
-                          #{issue.id}
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#F0F2EC] text-[#183E34] border border-[#D4DFD5]">
+                          {item.source}
                         </span>
-                        <span className="text-[10px] text-slate-400">
-                          {new Date(issue.created_at).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                          })}
-                        </span>
-                      </td>
-
-                      {/* Complainant */}
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                          <span>{issue.reporter_name}</span>
-                          <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                            {issue.reporter_type}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                          <Phone className="w-2.5 h-2.5 text-slate-400" />
-                          {issue.reporter_phone}
+                        <div className="font-mono text-[10px] text-[#78867F] mt-1">
+                          {rec.id.slice(0, 8)} ·{' '}
+                          {new Date(rec.created_at).toLocaleDateString()}
                         </div>
                       </td>
 
-                      {/* Category & Job */}
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-rose-900 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 inline-block text-[11px]">
-                          {issue.category}
-                        </div>
-                        {issue.job_id && (
-                          <div className="font-mono text-[10px] text-teal-800 font-bold mt-1">
-                            Job: {issue.job_id}
-                          </div>
+                        {item.source === 'issue_reports' ? (
+                          <>
+                            <div className="font-bold text-[#141E1A]">
+                              {item.record.reporter_name}{' '}
+                              <span className="text-[10px] uppercase text-[#52605A]">
+                                ({item.record.reporter_type})
+                              </span>
+                            </div>
+                            <div className="font-mono text-[10px] text-[#52605A]">
+                              {item.record.reporter_phone || '—'}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-bold text-[#141E1A] capitalize">
+                              {item.record.reporter_role}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#52605A]">
+                              {item.record.reporter_id.slice(0, 8)}
+                            </div>
+                          </>
+                        )}
+
+                        {rec.job_id && (
+                          <button
+                            type="button"
+                            onClick={() => linkedJob && onSelectJob?.(linkedJob)}
+                            className="mt-1 inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#183E34] hover:underline cursor-pointer"
+                          >
+                            <span>Job {rec.job_id.slice(0, 8)}</span>
+                            {linkedJob && <ExternalLink className="w-2.5 h-2.5" />}
+                          </button>
                         )}
                       </td>
 
-                      {/* Description */}
-                      <td className="py-3 px-4 max-w-xs">
-                        <p className="text-slate-800 text-[11px] leading-relaxed line-clamp-2 italic">
-                          "{issue.description}"
+                      <td className="py-3 px-4 max-w-sm">
+                        <div className="font-bold text-[#141E1A]">{rec.category}</div>
+                        <p className="text-[11px] text-[#52605A] line-clamp-2 mt-0.5">
+                          {rec.description}
                         </p>
                       </td>
 
-                      {/* Status */}
                       <td className="py-3 px-4">
-                        <StatusBadge status={issue.status} size="sm" pulse={isOpen} />
+                        <StatusBadge status={rec.status} pulse={rec.status === 'open'} />
                       </td>
 
-                      {/* Resolution Note */}
-                      <td className="py-3 px-4 max-w-xs text-[11px]">
-                        {issue.internal_note ? (
-                          <div className="bg-slate-50 p-2 rounded border border-slate-200">
-                            <span className="font-bold text-slate-800 block text-[10px] uppercase text-emerald-800">
-                              Resolved by {issue.resolved_by || 'Admin'}:
-                            </span>
-                            <span className="text-slate-700 italic">
-                              "{issue.internal_note}"
-                            </span>
+                      <td className="py-3 px-4 max-w-xs">
+                        {note ? (
+                          <div className="bg-[#F9FAF6] p-2 rounded-lg border border-[#DDE2D8]">
+                            <div className="text-[10px] font-semibold text-[#183E34]">
+                              {resolveAdminLabel(rec.resolved_by)}
+                            </div>
+                            <div className="text-[11px] text-[#141E1A] mt-0.5 line-clamp-2">
+                              {note}
+                            </div>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">Awaiting resolution</span>
+                          <span className="text-[#78867F] italic">Unresolved</span>
                         )}
                       </td>
 
-                      {/* Action */}
                       <td className="py-3 px-4 text-right">
                         <button
-                          onClick={() => setActiveIssue(issue)}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md border border-slate-200 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                          type="button"
+                          onClick={() => setActiveException(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#183E34] bg-[#F4F7F3] hover:bg-[#E7EFE8] border border-[#D4DFD5] cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5 text-slate-500" />
-                          <span>{issue.status === 'resolved' ? 'Edit Note' : 'Investigate'}</span>
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Triage</span>
                         </button>
                       </td>
                     </tr>
@@ -236,11 +285,10 @@ export const IssueReportsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Resolve / Investigate Modal */}
-      {activeIssue && (
+      {activeException && (
         <ResolveIssueModal
-          issue={activeIssue}
-          onClose={() => setActiveIssue(null)}
+          exceptionItem={activeException}
+          onClose={() => setActiveException(null)}
         />
       )}
     </div>

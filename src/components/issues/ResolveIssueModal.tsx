@@ -1,16 +1,32 @@
 import React, { useState } from 'react';
-import { X, CheckCircle, AlertTriangle, User, Phone, FileText } from 'lucide-react';
-import { IssueReport } from '../../types';
+import { X, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { IssueStatus, JobDisputeStatus } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
+import { canReviewProvidersAndDisputes } from '../../lib/domain';
+import { UnifiedException } from './IssueReportsView';
 
 interface ResolveIssueModalProps {
-  issue: IssueReport;
+  exceptionItem: UnifiedException;
   onClose: () => void;
 }
 
-export const ResolveIssueModal: React.FC<ResolveIssueModalProps> = ({ issue, onClose }) => {
-  const { resolveIssueReport, updateIssueStatus } = useData();
-  const [internalNote, setInternalNote] = useState(issue.internal_note || '');
+export const ResolveIssueModal: React.FC<ResolveIssueModalProps> = ({
+  exceptionItem,
+  onClose,
+}) => {
+  const { admin } = useAuth();
+  const { resolveJobDispute, resolveIssueReport, resolveAdminLabel } = useData();
+  const canReview = canReviewProvidersAndDisputes(admin?.role);
+
+  const isDispute = exceptionItem.source === 'job_disputes';
+  const rec = exceptionItem.record;
+  const initialNote = isDispute
+    ? exceptionItem.record.resolution_note || ''
+    : exceptionItem.record.internal_note || '';
+
+  const [status, setStatus] = useState<string>(rec.status);
+  const [note, setNote] = useState<string>(initialNote);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,122 +34,134 @@ export const ResolveIssueModal: React.FC<ResolveIssueModalProps> = ({ issue, onC
     e.preventDefault();
     setError(null);
 
-    if (!internalNote.trim() || internalNote.trim().length < 5) {
-      setError('Please provide an internal resolution note explaining how this dispute was handled.');
+    const requiresNote = status === 'resolved' || status === 'dismissed';
+    if (requiresNote && note.trim().length < 5) {
+      setError('Closing an exception requires a resolution note of at least 5 characters.');
       return;
     }
 
     setSubmitting(true);
-    const result = await resolveIssueReport(issue.id, internalNote);
+    const result = isDispute
+      ? await resolveJobDispute(rec.id, status as JobDisputeStatus, note)
+      : await resolveIssueReport(rec.id, status as IssueStatus, note);
     setSubmitting(false);
 
     if (result.success) {
       onClose();
     } else {
-      setError(result.error || 'Failed to resolve issue report.');
+      setError(result.error || 'Database did not confirm exception update.');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
-            <h2 className="text-sm font-bold">Investigate & Resolve Issue #{issue.id}</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#141E1A]/60 backdrop-blur-xs p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border border-[#DDE2D8] w-full max-w-lg overflow-hidden">
+        <div className="px-6 py-4 bg-[#183E34] text-white flex items-center justify-between border-b border-[#235246]">
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[#C2D4CB]">
+              {exceptionItem.source} · {rec.id.slice(0, 8)}
+            </div>
+            <h2 className="text-sm font-bold">{rec.category}</h2>
           </div>
-          <button onClick={onClose} className="p-1 rounded text-slate-400 hover:text-white cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#C2D4CB] hover:text-white hover:bg-white/10 cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
           {error && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800">
-              {error}
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-rose-900">
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
-          {/* Issue summary */}
-          <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-900 text-sm">{issue.category}</span>
-              <span className="font-mono text-[10px] text-slate-400">
-                {new Date(issue.created_at).toLocaleString()}
+          <div className="bg-[#F9FAF6] p-3.5 rounded-xl border border-[#DDE2D8] space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-[#52605A]">
+              <span>
+                Reported:{' '}
+                <strong className="text-[#141E1A]">
+                  {isDispute
+                    ? `${exceptionItem.record.reporter_role} (${exceptionItem.record.reporter_id.slice(0, 8)})`
+                    : `${exceptionItem.record.reporter_name} (${exceptionItem.record.reporter_type})`}
+                </strong>
               </span>
+              <span className="font-mono">{new Date(rec.created_at).toLocaleString()}</span>
             </div>
-
-            <div className="flex items-center gap-4 text-slate-600">
-              <span className="flex items-center gap-1 font-semibold text-slate-900">
-                <User className="w-3.5 h-3.5 text-teal-600" />
-                {issue.reporter_name} ({issue.reporter_type})
-              </span>
-              <span className="font-mono text-slate-500 flex items-center gap-1">
-                <Phone className="w-3 h-3 text-slate-400" />
-                {issue.reporter_phone}
-              </span>
-              {issue.job_id && (
-                <span className="font-mono text-teal-800 font-bold bg-teal-50 px-1.5 py-0.2 rounded border border-teal-200">
-                  Job: {issue.job_id}
-                </span>
-              )}
-            </div>
-
-            <p className="text-slate-800 italic bg-white p-2.5 rounded border border-slate-200 leading-relaxed">
-              "{issue.description}"
+            <p className="text-[#141E1A] bg-white p-2.5 rounded-lg border border-[#DDE2D8] leading-relaxed">
+              {rec.description}
             </p>
+            {rec.resolved_by && (
+              <div className="text-[11px] text-[#52605A]">
+                Resolved by UUID <span className="font-mono">{rec.resolved_by}</span> (
+                {resolveAdminLabel(rec.resolved_by)})
+              </div>
+            )}
           </div>
 
-          {/* Set investigating button */}
-          {issue.status === 'open' && (
-            <div className="flex items-center justify-between p-2.5 bg-amber-50 border border-amber-200 rounded-lg">
-              <span className="text-amber-900 font-medium">
-                Want to mark this under investigation first?
-              </span>
-              <button
-                type="button"
-                onClick={() => updateIssueStatus(issue.id, 'investigating')}
-                className="px-2.5 py-1 bg-white text-amber-900 font-bold border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
-              >
-                Mark Investigating
-              </button>
-            </div>
-          )}
-
-          {/* Internal Resolution Note */}
           <div>
-            <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider mb-1.5">
-              Internal Resolution Note & Action Taken (Required)
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#52605A] mb-1.5">
+              Status
+            </label>
+            <select
+              disabled={!canReview}
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl text-[#141E1A]"
+            >
+              {isDispute ? (
+                <>
+                  <option value="open">Open</option>
+                  <option value="under_review">Under review</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="dismissed">Dismissed</option>
+                </>
+              ) : (
+                <>
+                  <option value="open">Open</option>
+                  <option value="investigating">Investigating</option>
+                  <option value="resolved">Resolved</option>
+                </>
+              )}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#52605A] mb-1.5">
+              Resolution / Investigation Note
             </label>
             <textarea
-              required
+              disabled={!canReview}
               rows={4}
-              value={internalNote}
-              onChange={(e) => setInternalNote(e.target.value)}
-              placeholder="Detail actions taken, customer compensation, provider warning, refund amount, or conciliation notes..."
-              className="w-full text-xs p-3 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-600 focus:border-teal-600 bg-white"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Document investigation findings, outcome, and customer/provider follow-up..."
+              className="w-full p-3 text-xs bg-[#F9FAF6] border border-[#CFD6C8] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#183E34]/20 focus:border-[#183E34]"
             />
-            <span className="text-[11px] text-slate-500 block mt-1">
-              Internal notes are only visible to the admin operations team.
-            </span>
           </div>
 
-          <div className="pt-4 border-t border-slate-200 flex justify-end gap-2.5">
+          <div className="pt-3 border-t border-[#E4E8DF] flex justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-[#141E1A] bg-white border border-[#CFD6C8] rounded-xl hover:bg-[#F5F6F1] cursor-pointer"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <CheckCircle className="w-4 h-4" />
-              <span>{submitting ? 'Resolving...' : 'Mark as Resolved'}</span>
-            </button>
+            {canReview && (
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#183E34] hover:bg-[#112C25] disabled:opacity-50 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{submitting ? 'Saving...' : 'Save & Record Audit'}</span>
+              </button>
+            )}
           </div>
         </form>
       </div>

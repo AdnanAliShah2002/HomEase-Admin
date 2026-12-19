@@ -1,416 +1,564 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Users,
-  UserCheck,
-  Briefcase,
-  CheckCircle2,
   AlertTriangle,
-  Clock,
   ArrowRight,
-  TrendingUp,
+  CheckCircle2,
+  Clock,
+  FileWarning,
   ShieldAlert,
-  Sparkles,
-  BarChart3,
-  Calendar,
+  UserCheck,
+  Wrench,
+  TrendingUp,
 } from 'lucide-react';
 import { useData } from '../../context/DataContext';
-import { ActiveTab } from '../../types';
+import { ActiveTab, Job } from '../../types';
+import {
+  ACTIVE_VERTICAL_SLUGS,
+  JOB_STATUS_ORDER,
+  formatCurrencyPkr,
+  formatJobStatusLabel,
+  formatRelativeAge,
+  isJobDelayed,
+  needsQuoteApproval,
+  normalizeCategorySlug,
+  resolveCategoryDisplayName,
+} from '../../lib/domain';
 import { StatusBadge } from '../common/StatusBadge';
 
 interface DashboardViewProps {
   onNavigate: (tab: ActiveTab) => void;
-  onSelectProvider?: (providerId: string) => void;
-  onSelectIssue?: (issueId: string) => void;
+  onSelectProvider: (providerId: string) => void;
+  onSelectJob: (job: Job) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   onSelectProvider,
-  onSelectIssue,
+  onSelectJob,
 }) => {
-  const { metrics, providers, jobs, issueReports, categories } = useData();
+  const {
+    metrics,
+    providers,
+    jobs,
+    jobDisputes,
+    issueReports,
+    categories,
+    loading,
+    syncError,
+    feedWarnings,
+  } = useData();
 
-  // Pending providers needing urgent review
-  const pendingProviders = providers.filter((p) => p.status === 'pending');
-  // Open issues needing urgent attention
-  const openIssues = issueReports.filter((r) => r.status === 'open' || r.status === 'investigating');
+  const [hoveredDay, setHoveredDay] = useState<{ label: string; count: number; x: number; y: number } | null>(null);
 
-  // Generate 30-day jobs timeline data strictly from actual jobs
-  const [hoveredPoint, setHoveredPoint] = useState<{ day: string; count: number; x: number; y: number } | null>(null);
+  const pendingProviders = useMemo(
+    () => providers.filter((p) => p.status === 'pending'),
+    [providers]
+  );
 
-  const last30Days = Array.from({ length: 30 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (29 - i));
-    const dayStr = d.toISOString().split('T')[0];
-    const shortLabel = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const openDisputes = useMemo(
+    () => jobDisputes.filter((d) => d.status === 'open' || d.status === 'under_review'),
+    [jobDisputes]
+  );
 
-    // Count actual jobs created on this day
-    const count = jobs.filter((j) => j.created_at && j.created_at.startsWith(dayStr)).length;
-    return { date: dayStr, label: shortLabel, count };
-  });
+  const openIssues = useMemo(
+    () => issueReports.filter((i) => i.status === 'open' || i.status === 'investigating'),
+    [issueReports]
+  );
 
-  const maxDailyJobs = Math.max(...last30Days.map((d) => d.count), 5);
+  const delayedJobs = useMemo(
+    () => jobs.filter((j) => isJobDelayed(j)),
+    [jobs]
+  );
 
-  // Jobs by category aggregation strictly from actual jobs
-  const categoryCounts = categories.map((cat) => {
-    const count = jobs.filter((j) => j.category_id === cat.id || j.category_name?.toLowerCase() === cat.name?.toLowerCase()).length;
-    return {
-      name: cat.name,
-      count,
-    };
-  }).sort((a, b) => b.count - a.count);
+  const awaitingConfirmationJobs = useMemo(
+    () => jobs.filter((j) => j.status === 'awaiting_customer_confirmation'),
+    [jobs]
+  );
 
-  const maxCatCount = Math.max(...categoryCounts.map((c) => c.count), 1);
+  const quotePendingJobs = useMemo(
+    () => jobs.filter((j) => needsQuoteApproval(j)),
+    [jobs]
+  );
+
+  const last30Days = useMemo(() => {
+    return Array.from({ length: 30 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - (29 - i));
+      const dayKey = d.toISOString().split('T')[0];
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const count = jobs.filter((j) => j.created_at && j.created_at.startsWith(dayKey)).length;
+      return { dayKey, label, count };
+    });
+  }, [jobs]);
+
+  const maxDailyJobs = Math.max(...last30Days.map((d) => d.count), 4);
+
+  const verticalBreakdown = useMemo(() => {
+    const core = ACTIVE_VERTICAL_SLUGS.map((slug) => {
+      const count = jobs.filter(
+        (j) => normalizeCategorySlug(j.category_id || j.category) === slug
+      ).length;
+      return {
+        slug,
+        name: resolveCategoryDisplayName(slug, categories),
+        count,
+      };
+    });
+    const legacyCount = jobs.filter((j) => {
+      const slug = normalizeCategorySlug(j.category_id || j.category);
+      return !(ACTIVE_VERTICAL_SLUGS as readonly string[]).includes(slug);
+    }).length;
+    return { core, legacyCount, max: Math.max(...core.map((c) => c.count), legacyCount, 1) };
+  }, [categories, jobs]);
+
+  if (loading && jobs.length === 0 && providers.length === 0) {
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-28 rounded-2xl bg-white border border-[#DDE2D8]" />
+          ))}
+        </div>
+        <div className="h-64 rounded-2xl bg-white border border-[#DDE2D8]" />
+      </div>
+    );
+  }
+
+  const totalAttentionCount =
+    pendingProviders.length +
+    metrics.totalOpenExceptionsCount +
+    delayedJobs.length +
+    awaitingConfirmationJobs.length +
+    quotePendingJobs.length;
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Top Welcome & Needs Attention Alert */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            Platform Health & Operations
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Real-time telemetry across HomEase customer bookings, provider onboarding, and quality audits.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-white border border-slate-200 text-slate-700 shadow-2xs">
-            <Calendar className="w-3.5 h-3.5 text-teal-600" />
-            <span>Today: {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>
-          </span>
-        </div>
-      </div>
-
-      {/* "Needs Attention" High-Priority Panel */}
-      {(metrics.pendingProviders > 0 || metrics.openIssuesCount > 0) && (
-        <div className="bg-white rounded-xl border border-amber-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between pb-3 border-b border-amber-100">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center">
-                <ShieldAlert className="w-4 h-4 text-amber-700" />
+    <div className="space-y-6 pb-10">
+      {(syncError || feedWarnings.length > 0) && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            {syncError && <div className="font-bold">{syncError}</div>}
+            {feedWarnings.length > 0 && (
+              <div className="text-[11px] text-amber-900">
+                Partial feed warnings: {feedWarnings.join(' · ')}
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Operations: Needs Immediate Attention
-                </h2>
-                <p className="text-xs text-amber-900">
-                  {metrics.pendingProviders} pending provider {metrics.pendingProviders === 1 ? 'approval' : 'approvals'} and {metrics.openIssuesCount} active dispute {metrics.openIssuesCount === 1 ? 'ticket' : 'tickets'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => onNavigate('providers')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-100/70 hover:bg-amber-100 rounded-md border border-amber-300 transition-colors cursor-pointer"
-              >
-                <span>Review Providers ({metrics.pendingProviders})</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onNavigate('issues')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-900 bg-rose-100/70 hover:bg-rose-100 rounded-md border border-rose-300 transition-colors cursor-pointer"
-              >
-                <span>Handle Disputes ({metrics.openIssuesCount})</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Pending approvals teaser */}
-            <div className="bg-amber-50/50 rounded-lg p-3 border border-amber-200/60">
-              <div className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between">
-                <span>Pending Provider Registrations</span>
-                <span className="text-amber-800 text-[11px] font-semibold">{pendingProviders.length} awaiting verification</span>
-              </div>
-              <div className="space-y-2">
-                {pendingProviders.slice(0, 2).map((prov) => (
-                  <div
-                    key={prov.id}
-                    onClick={() => {
-                      if (onSelectProvider) onSelectProvider(prov.id);
-                      onNavigate('providers');
-                    }}
-                    className="p-2.5 rounded-md bg-white border border-amber-200/70 flex items-center justify-between hover:border-amber-400 hover:shadow-2xs transition-all cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={prov.profile_photo_url}
-                        alt={prov.full_name}
-                        className="w-8 h-8 rounded-full object-cover border border-slate-200"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">{prov.full_name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {prov.category_name} • {prov.city}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900">
-                        CNIC Submitted
-                      </span>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        {new Date(prov.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Open disputes teaser */}
-            <div className="bg-rose-50/40 rounded-lg p-3 border border-rose-200/60">
-              <div className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between">
-                <span>Open Dispute Reports</span>
-                <span className="text-rose-800 text-[11px] font-semibold">{openIssues.length} unresolved</span>
-              </div>
-              <div className="space-y-2">
-                {openIssues.slice(0, 2).map((iss) => (
-                  <div
-                    key={iss.id}
-                    onClick={() => onNavigate('issues')}
-                    className="p-2.5 rounded-md bg-white border border-rose-200/70 flex items-center justify-between hover:border-rose-400 hover:shadow-2xs transition-all cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                        <span>{iss.category}</span>
-                        <span className="text-[10px] uppercase font-bold text-rose-700 bg-rose-50 px-1 py-0.2 rounded border border-rose-200">
-                          {iss.reporter_type}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-600 line-clamp-1 mt-0.5">
-                        {iss.description}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 ml-2">
-                      <StatusBadge status={iss.status} size="sm" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Key Metric Summary Cards */}
+      {/* Priority Exception & Action Queue */}
+      <section className="bg-white rounded-2xl border border-[#DDE2D8] overflow-hidden shadow-2xs">
+        <div className="px-5 py-4 border-b border-[#E8ECE3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#F9FAF6]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#183E34] text-white flex items-center justify-center">
+              <ShieldAlert className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#141E1A]">
+                Actions Requiring Attention
+              </h2>
+              <p className="text-xs text-[#52605A]">
+                {totalAttentionCount === 0
+                  ? 'All queues are clear — no pending verifications, open disputes, or delayed requests.'
+                  : `${totalAttentionCount} operational item${totalAttentionCount === 1 ? '' : 's'} surfaced for review.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('providers')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-[#D4DBD0] text-[#183E34] hover:bg-[#F1F4EC] cursor-pointer"
+            >
+              <span>Providers ({pendingProviders.length})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('exceptions')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#183E34] text-white hover:bg-[#112C25] cursor-pointer"
+            >
+              <span>Exceptions ({metrics.totalOpenExceptionsCount})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#ECEFE7]">
+          {/* Column 1: Pending Provider Vetting */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#52605A]">
+                Pending Provider Approvals
+              </span>
+              <span className="font-mono text-xs font-bold text-[#183E34] tabular-nums">
+                {pendingProviders.length}
+              </span>
+            </div>
+
+            {pendingProviders.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#6B7A73] bg-[#F9FAF6] rounded-xl border border-dashed border-[#DDE2D8]">
+                No providers waiting for CNIC review.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pendingProviders.slice(0, 3).map((prov) => (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    onClick={() => onSelectProvider(prov.id)}
+                    className="w-full text-left p-3 rounded-xl border border-[#DDE2D8] hover:border-[#183E34]/50 bg-[#F9FAF6] hover:bg-white transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#141E1A] truncate">
+                        {prov.full_name}
+                      </div>
+                      <div className="text-[11px] text-[#52605A] truncate">
+                        {prov.service_categories.join(', ') || 'No category'} · {prov.city_area || 'Area unset'}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <StatusBadge status={prov.status} />
+                      <div className="text-[10px] text-[#6B7A73] font-mono mt-1">
+                        {formatRelativeAge(prov.created_at)}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column 2: Open Disputes & Issue Reports */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#52605A]">
+                Open Exceptions & Disputes
+              </span>
+              <span className="font-mono text-xs font-bold text-rose-700 tabular-nums">
+                {openDisputes.length + openIssues.length}
+              </span>
+            </div>
+
+            {openDisputes.length === 0 && openIssues.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#6B7A73] bg-[#F9FAF6] rounded-xl border border-dashed border-[#DDE2D8]">
+                Zero unresolved disputes or issue reports.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {openDisputes.slice(0, 2).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => onNavigate('exceptions')}
+                    className="w-full text-left p-3 rounded-xl border border-rose-200/80 hover:border-rose-300 bg-rose-50/40 hover:bg-rose-50/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#141E1A] truncate">
+                        {d.category}
+                      </span>
+                      <StatusBadge status={d.status} />
+                    </div>
+                    <p className="text-[11px] text-[#52605A] line-clamp-1 mt-1">
+                      {d.description}
+                    </p>
+                    <div className="text-[10px] text-[#6B7A73] font-mono mt-1">
+                      job_disputes · {d.reporter_role} · {formatRelativeAge(d.created_at)}
+                    </div>
+                  </button>
+                ))}
+                {openIssues.slice(0, Math.max(0, 3 - Math.min(2, openDisputes.length))).map((iss) => (
+                  <button
+                    key={iss.id}
+                    type="button"
+                    onClick={() => onNavigate('exceptions')}
+                    className="w-full text-left p-3 rounded-xl border border-amber-200/80 hover:border-amber-300 bg-amber-50/40 hover:bg-amber-50/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#141E1A] truncate">
+                        {iss.category}
+                      </span>
+                      <StatusBadge status={iss.status} />
+                    </div>
+                    <p className="text-[11px] text-[#52605A] line-clamp-1 mt-1">
+                      {iss.description}
+                    </p>
+                    <div className="text-[10px] text-[#6B7A73] font-mono mt-1">
+                      issue_reports · {iss.reporter_name} · {formatRelativeAge(iss.created_at)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column 3: Delayed Requests & Customer Confirmation */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#52605A]">
+                Delayed Jobs & Confirmations
+              </span>
+              <span className="font-mono text-xs font-bold text-[#183E34] tabular-nums">
+                {delayedJobs.length + awaitingConfirmationJobs.length + quotePendingJobs.length}
+              </span>
+            </div>
+
+            {delayedJobs.length === 0 &&
+            awaitingConfirmationJobs.length === 0 &&
+            quotePendingJobs.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#6B7A73] bg-[#F9FAF6] rounded-xl border border-dashed border-[#DDE2D8]">
+                No delayed dispatches or stalled customer confirmations.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {delayedJobs.slice(0, 2).map((job) => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    onClick={() => onSelectJob(job)}
+                    className="w-full text-left p-3 rounded-xl border border-amber-200 hover:border-amber-400 bg-amber-50/40 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#141E1A] truncate">
+                        {job.service_title}
+                      </span>
+                      <StatusBadge status={job.status} />
+                    </div>
+                    <div className="text-[11px] text-[#52605A] mt-1">
+                      {job.city_area || 'Area unset'} · {formatCurrencyPkr(job.budget_rs)} · Delayed{' '}
+                      {formatRelativeAge(job.status_updated_at || job.created_at)}
+                    </div>
+                  </button>
+                ))}
+                {awaitingConfirmationJobs.slice(0, 2).map((job) => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    onClick={() => onSelectJob(job)}
+                    className="w-full text-left p-3 rounded-xl border border-violet-200 hover:border-violet-400 bg-violet-50/40 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#141E1A] truncate">
+                        {job.service_title}
+                      </span>
+                      <StatusBadge status={job.status} />
+                    </div>
+                    <div className="text-[11px] text-[#52605A] mt-1">
+                      Awaiting customer confirmation · {job.customer_name}
+                    </div>
+                  </button>
+                ))}
+                {quotePendingJobs.slice(0, 1).map((job) => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    onClick={() => onSelectJob(job)}
+                    className="w-full text-left p-3 rounded-xl border border-[#DDE2D8] hover:border-[#183E34]/50 bg-[#F9FAF6] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#141E1A] truncate">
+                        {job.service_title}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#183E34] bg-[#E9F3EE] px-2 py-0.5 rounded-full">
+                        Quote pending
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#52605A] mt-1">
+                      Quote {formatCurrencyPkr(job.quoted_repair_price_rs)} awaiting customer approval
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Primary KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Customers */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Total Customers
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
-              <Users className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#52605A]">
+            <span>Provider Availability</span>
+            <UserCheck className="w-4 h-4 text-[#183E34]" />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-slate-900">
-            {metrics.totalCustomers}
-          </div>
-          <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-            <span>Verified mobile accounts</span>
-            <span className="font-semibold text-teal-700 hover:underline cursor-pointer" onClick={() => onNavigate('customers')}>
-              View all
+          <div className="mt-2 text-2xl font-extrabold text-[#141E1A] tabular-nums">
+            {metrics.onlineApprovedProviders}{' '}
+            <span className="text-sm font-medium text-[#52605A]">
+              / {metrics.approvedProviders} online
             </span>
+          </div>
+          <div className="mt-2 text-[11px] text-[#52605A] flex items-center gap-2">
+            <span className="font-semibold text-amber-800">{metrics.pendingProviders} pending</span>
+            <span>·</span>
+            <span>{metrics.rejectedProviders} rejected</span>
           </div>
         </div>
 
-        {/* Total Providers & Breakdown */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Service Providers
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <UserCheck className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#52605A]">
+            <span>Unresolved Service Requests</span>
+            <Wrench className="w-4 h-4 text-[#183E34]" />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-slate-900">
-            {metrics.totalProviders}
+          <div className="mt-2 text-2xl font-extrabold text-[#141E1A] tabular-nums">
+            {metrics.unresolvedJobsCount}
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px]">
-            <span className="text-amber-700 font-bold">{metrics.pendingProviders} pending</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-emerald-700 font-bold">{metrics.approvedProviders} active</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-rose-700 font-bold">{metrics.rejectedProviders} rejected</span>
+          <div className="mt-2 text-[11px] text-[#52605A] flex items-center gap-2">
+            <span>{metrics.jobsByStatus['searching'] || 0} searching</span>
+            <span>·</span>
+            <span>{metrics.inFieldJobsCount} in field</span>
           </div>
         </div>
 
-        {/* Jobs Total & In Progress */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Platform Jobs
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
-              <Briefcase className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#52605A]">
+            <span>Delayed & Confirmation Queue</span>
+            <Clock className="w-4 h-4 text-amber-700" />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-slate-900">
-            {metrics.totalJobs}
+          <div className="mt-2 text-2xl font-extrabold text-[#141E1A] tabular-nums">
+            {metrics.delayedJobsCount}{' '}
+            <span className="text-sm font-medium text-[#52605A]">delayed</span>
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px]">
-            <span className="text-indigo-700 font-bold">
-              {metrics.jobsByStatus['in_progress'] || 0} in progress
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="text-amber-700 font-bold">
-              {metrics.jobsByStatus['searching'] || 0} searching
-            </span>
+          <div className="mt-2 text-[11px] text-[#52605A] flex items-center gap-2">
+            <span>{metrics.awaitingConfirmationCount} awaiting confirm</span>
+            <span>·</span>
+            <span>{metrics.pendingQuoteApprovalCount} quotes</span>
           </div>
         </div>
 
-        {/* Completed Jobs Week/Month */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Completed Jobs
+        <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#52605A]">
+            <span>Completed & Satisfaction</span>
+            <CheckCircle2 className="w-4 h-4 text-[#183E34]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#141E1A] tabular-nums">
+            {metrics.completedThisMonth}{' '}
+            <span className="text-sm font-medium text-[#52605A]">this month</span>
+          </div>
+          <div className="mt-2 text-[11px] text-[#52605A] flex items-center gap-2">
+            <span>{metrics.completedThisWeek} this week</span>
+            <span>·</span>
+            <span>
+              {metrics.avgRating !== null
+                ? `${metrics.avgRating} ★ (${metrics.ratingsCount})`
+                : 'No ratings yet'}
             </span>
-            <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-teal-900">
-            {metrics.completedThisMonth}
-            <span className="text-xs font-normal text-slate-500 ml-1.5">this month</span>
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            <span className="font-bold text-slate-800">{metrics.completedThisWeek}</span> completed this week
           </div>
         </div>
       </div>
 
-      {/* Job Status Breakdown Pill Strip */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-        <div className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">
-          Live Jobs by Lifecycle Status
+      {/* Authoritative 8-Stage Lifecycle Strip */}
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#52605A]">
+            Authoritative Booking Lifecycle ({metrics.totalJobs} total)
+          </h3>
+          <button
+            type="button"
+            onClick={() => onNavigate('requests')}
+            className="text-xs font-semibold text-[#183E34] hover:underline cursor-pointer"
+          >
+            Inspect all requests
+          </button>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {[
-            { key: 'searching', label: 'Searching Provider', color: 'bg-amber-50 border-amber-200 text-amber-900' },
-            { key: 'accepted', label: 'Accepted', color: 'bg-blue-50 border-blue-200 text-blue-900' },
-            { key: 'in_progress', label: 'In Progress', color: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
-            { key: 'awaiting_confirmation', label: 'Awaiting Confirm', color: 'bg-purple-50 border-purple-200 text-purple-900' },
-            { key: 'completed', label: 'Completed', color: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
-            { key: 'cancelled', label: 'Cancelled', color: 'bg-slate-100 border-slate-200 text-slate-700' },
-          ].map((st) => (
-            <div
-              key={st.key}
-              onClick={() => onNavigate('jobs')}
-              className={`p-2.5 rounded-lg border flex flex-col justify-between hover:opacity-90 transition-all cursor-pointer ${st.color}`}
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+          {JOB_STATUS_ORDER.map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => onNavigate('requests')}
+              className="p-3 rounded-xl border border-[#E4E8DF] bg-[#F9FAF6] hover:border-[#183E34]/40 hover:bg-white text-left transition-colors cursor-pointer"
             >
-              <div className="text-[11px] font-semibold">{st.label}</div>
-              <div className="text-lg font-black mt-1">
-                {metrics.jobsByStatus[st.key] || 0}
+              <div className="text-[11px] font-medium text-[#52605A] truncate">
+                {formatJobStatusLabel(status)}
               </div>
-            </div>
+              <div className="text-lg font-extrabold text-[#141E1A] font-mono tabular-nums mt-1">
+                {metrics.jobsByStatus[status] || 0}
+              </div>
+            </button>
           ))}
         </div>
       </div>
 
-      {/* Analytics Visualizers: 1. Line chart (Jobs over time), 2. Bar chart (Jobs by category) */}
+      {/* Telemetry Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Jobs Over Time - Line Chart (2 Cols) */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-teal-700" />
-                <span>Job Requests Over Time (Last 30 Days)</span>
+              <h3 className="text-sm font-bold text-[#141E1A] flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#183E34]" />
+                <span>Service Requests (Last 30 Days)</span>
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Daily volume of home service requests booked on the platform
+              <p className="text-xs text-[#52605A] mt-0.5">
+                Live count from <code className="font-mono text-[11px]">jobs.created_at</code>
               </p>
             </div>
-            <span className="text-xs font-semibold px-2 py-1 bg-slate-100 text-slate-600 rounded">
-              30 Days
+            <span className="text-[11px] font-mono font-semibold text-[#52605A] bg-[#F5F6F1] px-2.5 py-1 rounded-lg border border-[#DDE2D8]">
+              {jobs.length} recorded
             </span>
           </div>
 
-          {/* Interactive SVG Line Chart */}
           <div className="relative pt-4 pb-2">
-            <div className="h-56 w-full flex flex-col justify-end">
-              <svg
-                viewBox="0 0 600 200"
-                className="w-full h-48 overflow-visible"
-                preserveAspectRatio="none"
-              >
-                {/* Horizontal grid lines */}
-                {[0, 50, 100, 150].map((y) => (
+            <div className="h-48 w-full flex flex-col justify-end">
+              <svg viewBox="0 0 600 180" className="w-full h-44 overflow-visible" preserveAspectRatio="none">
+                {[0, 45, 90, 135].map((y) => (
                   <line
                     key={y}
                     x1="0"
                     y1={y}
                     x2="600"
                     y2={y}
-                    stroke="#f1f5f9"
+                    stroke="#ECEFE7"
                     strokeWidth="1"
                     strokeDasharray="4 4"
                   />
                 ))}
-
-                {/* SVG Area gradient */}
                 <defs>
-                  <linearGradient id="jobsGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#0f766e" stopOpacity="0.25" />
-                    <stop offset="100%" stopColor="#0f766e" stopOpacity="0.0" />
+                  <linearGradient id="hqForestArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#183E34" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#183E34" stopOpacity="0.0" />
                   </linearGradient>
                 </defs>
-
-                {/* Draw Area Path */}
                 {(() => {
-                  const points = last30Days.map((d, idx) => {
-                    const x = (idx / (last30Days.length - 1)) * 600;
-                    const y = 180 - (d.count / maxDailyJobs) * 150;
-                    return { x, y, ...d };
-                  });
-
-                  const pathD = points.reduce(
-                    (acc, p, i) => `${acc} ${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`,
-                    ''
-                  );
-                  const areaD = `${pathD} L 600 190 L 0 190 Z`;
-
+                  const pts = last30Days.map((d, idx) => ({
+                    ...d,
+                    x: (idx / (last30Days.length - 1)) * 600,
+                    y: 165 - (d.count / maxDailyJobs) * 140,
+                  }));
+                  const lineD = pts.reduce((acc, p, i) => `${acc} ${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`, '');
+                  const areaD = `${lineD} L 600 170 L 0 170 Z`;
                   return (
                     <>
-                      <path d={areaD} fill="url(#jobsGradient)" />
+                      <path d={areaD} fill="url(#hqForestArea)" />
                       <path
-                        d={pathD}
+                        d={lineD}
                         fill="none"
-                        stroke="#0f766e"
-                        strokeWidth="2.5"
+                        stroke="#183E34"
+                        strokeWidth="2.25"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                      {/* Dots & hover targets */}
-                      {points.map((p, idx) => (
-                        <g key={idx}>
+                      {pts.map((p, i) => (
+                        <g key={p.dayKey}>
                           <circle
                             cx={p.x}
                             cy={p.y}
-                            r={idx % 4 === 0 ? 3.5 : 2}
-                            fill="#ffffff"
-                            stroke="#0f766e"
+                            r={i % 5 === 0 ? 3 : 1.75}
+                            fill="#FFFFFF"
+                            stroke="#183E34"
                             strokeWidth="2"
                           />
                           <rect
                             x={p.x - 10}
                             y={0}
                             width="20"
-                            height="200"
+                            height="180"
                             fill="transparent"
                             className="cursor-pointer"
-                            onMouseEnter={() =>
-                              setHoveredPoint({ day: p.label, count: p.count, x: p.x, y: p.y })
-                            }
-                            onMouseLeave={() => setHoveredPoint(null)}
+                            onMouseEnter={() => setHoveredDay({ label: p.label, count: p.count, x: p.x, y: p.y })}
+                            onMouseLeave={() => setHoveredDay(null)}
                           />
                         </g>
                       ))}
@@ -419,20 +567,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 })()}
               </svg>
 
-              {/* Tooltip */}
-              {hoveredPoint && (
+              {hoveredDay && (
                 <div
-                  className="absolute pointer-events-none bg-slate-900 text-white px-2.5 py-1 rounded text-xs shadow-lg transform -translate-x-1/2 -translate-y-8"
-                  style={{ left: `${(hoveredPoint.x / 600) * 100}%`, top: `${hoveredPoint.y}px` }}
+                  className="absolute pointer-events-none bg-[#141E1A] text-white px-2.5 py-1 rounded-lg text-xs shadow-lg transform -translate-x-1/2 -translate-y-8"
+                  style={{ left: `${(hoveredDay.x / 600) * 100}%`, top: `${hoveredDay.y}px` }}
                 >
-                  <div className="font-bold">{hoveredPoint.count} Jobs</div>
-                  <div className="text-[10px] text-slate-300">{hoveredPoint.day}</div>
+                  <div className="font-bold tabular-nums">{hoveredDay.count} requests</div>
+                  <div className="text-[10px] text-[#C5D1CA]">{hoveredDay.label}</div>
                 </div>
               )}
             </div>
 
-            {/* X-axis date labels */}
-            <div className="flex justify-between text-[10px] text-slate-400 pt-2 border-t border-slate-100">
+            <div className="flex justify-between text-[10px] font-mono text-[#6B7A73] pt-2 border-t border-[#ECEFE7]">
               <span>{last30Days[0].label}</span>
               <span>{last30Days[7].label}</span>
               <span>{last30Days[15].label}</span>
@@ -442,50 +588,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Jobs by Category Bar Chart (1 Col) */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
+        <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-teal-700" />
-                  <span>Jobs by Category</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Category demand distribution
-                </p>
-              </div>
-            </div>
+            <h3 className="text-sm font-bold text-[#141E1A]">Active Vertical Demand</h3>
+            <p className="text-xs text-[#52605A] mt-0.5">
+              Four core service verticals (legacy historical preserved)
+            </p>
 
-            {/* Category horizontal bars */}
-            <div className="space-y-3.5">
-              {categoryCounts.slice(0, 6).map((cat, idx) => {
-                const percentage = Math.round((cat.count / maxCatCount) * 100);
+            <div className="mt-4 space-y-3.5">
+              {verticalBreakdown.core.map((item) => {
+                const pct = Math.round((item.count / verticalBreakdown.max) * 100);
                 return (
-                  <div key={idx} className="space-y-1">
+                  <div key={item.slug} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-800 truncate max-w-[170px]">
-                        {cat.name}
+                      <span className="font-semibold text-[#141E1A]">{item.name}</span>
+                      <span className="font-mono font-bold text-[#183E34] tabular-nums">
+                        {item.count}
                       </span>
-                      <span className="font-bold text-slate-900">{cat.count} jobs</span>
                     </div>
-                    <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                    <div className="w-full h-2 rounded-full bg-[#EEF1EB] overflow-hidden">
                       <div
-                        className="bg-teal-700 h-2 rounded-full transition-all"
-                        style={{ width: `${Math.max(percentage, 8)}%` }}
+                        className="h-2 rounded-full bg-[#183E34] transition-all"
+                        style={{ width: `${item.count > 0 ? Math.max(pct, 6) : 0}%` }}
                       />
                     </div>
                   </div>
                 );
               })}
+
+              {verticalBreakdown.legacyCount > 0 && (
+                <div className="pt-2 border-t border-[#ECEFE7] flex items-center justify-between text-xs text-[#52605A]">
+                  <span className="flex items-center gap-1.5">
+                    <FileWarning className="w-3.5 h-3.5 text-[#5C7C6B]" />
+                    <span>Historical legacy requests</span>
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    {verticalBreakdown.legacyCount}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
           <button
-            onClick={() => onNavigate('categories')}
-            className="mt-6 w-full py-2 px-3 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            type="button"
+            onClick={() => onNavigate('pricing')}
+            className="mt-5 w-full py-2 px-3 rounded-xl text-xs font-semibold text-[#183E34] bg-[#F4F7F3] hover:bg-[#E7EFE8] border border-[#D4DFD5] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <span>Manage Service Categories & Pricing</span>
+            <span>Configure vertical pricing</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

@@ -1,1058 +1,1141 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
 import {
-  ServiceProvider,
-  ServiceCategory,
-  LaundryPricingItem,
-  Job,
+  AdminAuditLog,
+  AdminUser,
+  AppTheme,
   Customer,
   IssueReport,
+  IssueStatus,
+  Job,
+  JobDispute,
+  JobDisputeStatus,
+  JobOffer,
   JobRating,
-  AppTheme,
+  ProviderStatus,
+  RealtimeSyncState,
+  ServiceCategory,
+  ServiceProvider,
+  SystemHealthSnapshot,
 } from '../types';
+import { createPrivateSignedUrl, getSupabaseClient } from '../lib/supabase';
 import {
-  INITIAL_PROVIDERS,
-  INITIAL_CATEGORIES,
-  INITIAL_LAUNDRY_PRICING,
-  INITIAL_JOBS,
-  INITIAL_CUSTOMERS,
-  INITIAL_ISSUE_REPORTS,
-  INITIAL_RATINGS,
-  INITIAL_THEMES,
-} from '../lib/mockData';
-import { getSupabaseClient, createPrivateSignedUrl } from '../lib/supabase';
+  IN_FIELD_JOB_STATUSES,
+  isJobDelayed,
+  needsQuoteApproval,
+  normalizeBookingType,
+  normalizeJobStatus,
+  UNRESOLVED_JOB_STATUSES,
+} from '../lib/domain';
 import { useAuth } from './AuthContext';
 
+export interface CategoryUpsertInput {
+  id?: string | null;
+  slug: string;
+  name: string;
+  display_name_en: string;
+  display_name_ur: string | null;
+  icon: string;
+  pricing_type: 'hourly' | 'fixed' | 'per_unit';
+  default_booking_type: 'instant' | 'diagnostic' | 'custom_quote';
+  default_diagnostic_fee_rs: number;
+  price_min_rs: number;
+  price_max_rs: number;
+  reference_price_text: string;
+  is_featured: boolean;
+  is_popular: boolean;
+  is_active: boolean;
+  display_order: number;
+}
+
+export interface OpsMetrics {
+  totalCustomers: number;
+  totalProviders: number;
+  pendingProviders: number;
+  approvedProviders: number;
+  rejectedProviders: number;
+  onlineApprovedProviders: number;
+  totalJobs: number;
+  unresolvedJobsCount: number;
+  inFieldJobsCount: number;
+  awaitingConfirmationCount: number;
+  pendingQuoteApprovalCount: number;
+  delayedJobsCount: number;
+  jobsByStatus: Record<string, number>;
+  completedThisWeek: number;
+  completedThisMonth: number;
+  openJobDisputesCount: number;
+  openIssueReportsCount: number;
+  totalOpenExceptionsCount: number;
+  avgRating: number | null;
+  ratingsCount: number;
+}
+
+interface ActionResult {
+  success: boolean;
+  error?: string;
+}
+
 interface DataContextType {
+  adminDirectory: AdminUser[];
   providers: ServiceProvider[];
   categories: ServiceCategory[];
-  laundryPricing: LaundryPricingItem[];
   jobs: Job[];
   customers: Customer[];
   issueReports: IssueReport[];
+  jobDisputes: JobDispute[];
   ratings: JobRating[];
   themes: AppTheme[];
+  auditLogs: AdminAuditLog[];
+  systemHealth: SystemHealthSnapshot | null;
   loading: boolean;
   refreshing: boolean;
   lastSynced: Date | null;
-  refreshAllData: () => Promise<void>;
+  syncError: string | null;
+  feedWarnings: string[];
+  realtimeState: RealtimeSyncState;
+  isStale: boolean;
+  refreshAllData: (opts?: { silent?: boolean }) => Promise<void>;
 
-  // Provider actions
-  approveProvider: (id: string) => Promise<{ success: boolean; error?: string }>;
-  rejectProvider: (id: string, reason: string) => Promise<{ success: boolean; error?: string }>;
-  fetchSignedCnicUrls: (provider: ServiceProvider) => Promise<{ frontUrl: string | null; backUrl: string | null }>;
+  reviewProvider: (
+    id: string,
+    decision: 'approved' | 'rejected',
+    reason?: string
+  ) => Promise<ActionResult>;
+  fetchSignedCnicUrls: (provider: ServiceProvider) => Promise<{
+    frontUrl: string | null;
+    backUrl: string | null;
+    frontError: string | null;
+    backError: string | null;
+  }>;
 
-  // Category actions
-  addCategory: (cat: Omit<ServiceCategory, 'id'>) => Promise<void>;
-  updateCategory: (id: string, updates: Partial<ServiceCategory>) => Promise<void>;
-  deleteCategory: (id: string) => Promise<void>;
-  reorderCategory: (id: string, direction: 'up' | 'down') => Promise<void>;
-  toggleCategoryActive: (id: string) => Promise<void>;
+  resolveJobDispute: (
+    disputeId: string,
+    status: JobDisputeStatus,
+    resolutionNote?: string
+  ) => Promise<ActionResult>;
+  resolveIssueReport: (
+    reportId: string,
+    status: IssueStatus,
+    internalNote?: string
+  ) => Promise<ActionResult>;
 
-  // Laundry pricing actions
-  addLaundryPricing: (item: Omit<LaundryPricingItem, 'id' | 'updated_at'>) => Promise<void>;
-  updateLaundryPricing: (id: string, updates: Partial<LaundryPricingItem>) => Promise<void>;
-  deleteLaundryPricing: (id: string) => Promise<void>;
+  upsertCategory: (input: CategoryUpsertInput) => Promise<ActionResult>;
+  toggleCategoryActive: (id: string, isActive: boolean) => Promise<ActionResult>;
+  reorderCategories: (orderedIds: string[]) => Promise<ActionResult>;
 
-  // Issue reports actions
-  resolveIssueReport: (reportId: string, internalNote: string) => Promise<{ success: boolean; error?: string }>;
-  updateIssueStatus: (reportId: string, status: 'open' | 'investigating' | 'resolved') => Promise<void>;
+  activateTheme: (themeId: string) => Promise<ActionResult>;
+  resolveAdminLabel: (adminId: string | null | undefined) => string;
 
-  // Theme actions
-  setActiveTheme: (themeId: string) => Promise<{ success: boolean; error?: string; warning?: string }>;
-  createTheme: (theme: Omit<AppTheme, 'id' | 'created_at' | 'is_active'>) => Promise<{ success: boolean; error?: string; theme?: AppTheme }>;
-  deleteTheme: (themeId: string) => Promise<{ success: boolean; error?: string }>;
-
-  // Metrics helper
-  metrics: {
-    totalCustomers: number;
-    totalProviders: number;
-    pendingProviders: number;
-    approvedProviders: number;
-    rejectedProviders: number;
-    totalJobs: number;
-    jobsByStatus: Record<string, number>;
-    completedThisWeek: number;
-    completedThisMonth: number;
-    openIssuesCount: number;
-    avgRating: number;
-    stuckJobsCount: number;
-  };
+  metrics: OpsMetrics;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
-const LOCAL_PROVIDERS_KEY = 'homease_data_providers';
-const LOCAL_CATEGORIES_KEY = 'homease_data_categories';
-const LOCAL_LAUNDRY_KEY = 'homease_data_laundry';
-const LOCAL_JOBS_KEY = 'homease_data_jobs';
-const LOCAL_CUSTOMERS_KEY = 'homease_data_customers';
-const LOCAL_ISSUES_KEY = 'homease_data_issues';
-const LOCAL_RATINGS_KEY = 'homease_data_ratings';
-const LOCAL_THEMES_KEY = 'homease_data_themes';
+const POLL_INTERVAL_MS = 30_000;
+const STALE_THRESHOLD_MS = 120_000;
+
+function mapProviderRow(raw: Record<string, unknown>): ServiceProvider {
+  const statusRaw = String(raw.status ?? 'pending').trim().toLowerCase();
+  const status: ProviderStatus =
+    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+
+  const categoriesRaw = raw.service_categories;
+  const serviceCategories = Array.isArray(categoriesRaw)
+    ? categoriesRaw.map((c) => String(c).trim()).filter(Boolean)
+    : typeof categoriesRaw === 'string' && categoriesRaw.trim()
+    ? categoriesRaw.split(',').map((c) => c.trim()).filter(Boolean)
+    : [];
+
+  return {
+    id: String(raw.id ?? ''),
+    phone: String(raw.phone ?? ''),
+    full_name: String(raw.full_name ?? 'Unnamed Provider'),
+    profile_photo_url: raw.profile_photo_url ? String(raw.profile_photo_url) : null,
+    cnic_number: String(raw.cnic_number ?? ''),
+    cnic_front_url: raw.cnic_front_url ? String(raw.cnic_front_url) : null,
+    cnic_back_url: raw.cnic_back_url ? String(raw.cnic_back_url) : null,
+    date_of_birth: raw.date_of_birth ? String(raw.date_of_birth) : null,
+    home_address: raw.home_address ? String(raw.home_address) : null,
+    city_area: raw.city_area ? String(raw.city_area) : null,
+    service_categories: serviceCategories,
+    years_of_experience:
+      raw.years_of_experience !== null && raw.years_of_experience !== undefined
+        ? String(raw.years_of_experience)
+        : null,
+    service_area: raw.service_area ? String(raw.service_area) : null,
+    service_radius_km:
+      raw.service_radius_km !== null && raw.service_radius_km !== undefined
+        ? Number(raw.service_radius_km)
+        : null,
+    business_name: raw.business_name ? String(raw.business_name) : null,
+    business_photo_url: raw.business_photo_url ? String(raw.business_photo_url) : null,
+    bio: raw.bio ? String(raw.bio) : null,
+    reference_name: raw.reference_name ? String(raw.reference_name) : null,
+    reference_phone: raw.reference_phone ? String(raw.reference_phone) : null,
+    payout_method: raw.payout_method ? String(raw.payout_method) : null,
+    payout_account_number: raw.payout_account_number ? String(raw.payout_account_number) : null,
+    status,
+    is_online: raw.is_online === true,
+    consent_agreed: raw.consent_agreed !== false,
+    reviewed_by: raw.reviewed_by ? String(raw.reviewed_by) : null,
+    reviewed_at: raw.reviewed_at ? String(raw.reviewed_at) : null,
+    rejection_reason: raw.rejection_reason ? String(raw.rejection_reason) : null,
+    avg_rating:
+      raw.avg_rating !== null && raw.avg_rating !== undefined && Number(raw.avg_rating) > 0
+        ? Number(raw.avg_rating)
+        : null,
+    total_jobs: Number(raw.total_jobs ?? 0),
+    created_at: String(raw.created_at ?? ''),
+    updated_at: String(raw.updated_at ?? raw.created_at ?? ''),
+  };
+}
+
+function mapCategoryRow(raw: Record<string, unknown>): ServiceCategory {
+  const minRs = Number(raw.price_min_rs ?? raw.price_range_min ?? 0);
+  const maxRs = Number(raw.price_max_rs ?? raw.price_range_max ?? 0);
+  const order = Number(raw.sort_order ?? raw.display_order ?? 100);
+  const pricingTypeRaw = String(raw.pricing_type ?? 'fixed').toLowerCase();
+  const pricingType: ServiceCategory['pricing_type'] =
+    pricingTypeRaw === 'hourly' || pricingTypeRaw === 'per_unit' ? pricingTypeRaw : 'fixed';
+
+  return {
+    id: String(raw.id ?? ''),
+    slug: String(raw.slug ?? ''),
+    name: String(raw.name ?? ''),
+    display_name_en: raw.display_name_en ? String(raw.display_name_en) : null,
+    display_name_ur: raw.display_name_ur ? String(raw.display_name_ur) : null,
+    icon: String(raw.icon ?? 'Wrench'),
+    pricing_type: pricingType,
+    price_range_min: Number(raw.price_range_min ?? minRs),
+    price_range_max: Number(raw.price_range_max ?? maxRs),
+    price_min_rs: minRs,
+    price_max_rs: maxRs,
+    reference_price_text: String(raw.reference_price_text ?? ''),
+    default_booking_type: normalizeBookingType(
+      raw.default_booking_type ? String(raw.default_booking_type) : undefined
+    ),
+    default_diagnostic_fee_rs: Number(raw.default_diagnostic_fee_rs ?? 0),
+    is_featured: Boolean(raw.is_featured),
+    is_popular: Boolean(raw.is_popular),
+    is_active: raw.is_active !== false,
+    display_order: Number(raw.display_order ?? order),
+    sort_order: order,
+    created_at: String(raw.created_at ?? ''),
+    updated_at: raw.updated_at ? String(raw.updated_at) : null,
+  };
+}
+
+function mapOfferRow(raw: Record<string, unknown>): JobOffer {
+  const statusRaw = String(raw.status ?? 'pending').trim().toLowerCase();
+  const status: JobOffer['status'] =
+    statusRaw === 'accepted' || statusRaw === 'rejected' || statusRaw === 'withdrawn'
+      ? statusRaw
+      : 'pending';
+
+  return {
+    id: String(raw.id ?? ''),
+    job_id: String(raw.job_id ?? ''),
+    provider_id: raw.provider_id ? String(raw.provider_id) : null,
+    provider_name: String(raw.provider_name ?? 'Provider'),
+    provider_phone: String(raw.provider_phone ?? ''),
+    offer_price_rs: Number(raw.offer_price_rs ?? 0),
+    counter_price_rs:
+      raw.counter_price_rs !== null && raw.counter_price_rs !== undefined
+        ? Number(raw.counter_price_rs)
+        : null,
+    distance_km:
+      raw.distance_km !== null && raw.distance_km !== undefined ? Number(raw.distance_km) : null,
+    provider_rating:
+      raw.provider_rating !== null && raw.provider_rating !== undefined
+        ? Number(raw.provider_rating)
+        : null,
+    offer_note: raw.offer_note ? String(raw.offer_note) : null,
+    status,
+    created_at: String(raw.created_at ?? ''),
+    updated_at: String(raw.updated_at ?? raw.created_at ?? ''),
+  };
+}
+
+function mapJobRow(raw: Record<string, unknown>): Job {
+  const rawOffers = Array.isArray(raw.job_offers) ? (raw.job_offers as Record<string, unknown>[]) : [];
+  const offers = rawOffers
+    .map(mapOfferRow)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  return {
+    id: String(raw.id ?? ''),
+    customer_id: raw.customer_id ? String(raw.customer_id) : null,
+    customer_name: String(raw.customer_name ?? 'Customer'),
+    customer_phone: String(raw.customer_phone ?? ''),
+    provider_id: raw.provider_id ? String(raw.provider_id) : null,
+    provider_name: raw.provider_name ? String(raw.provider_name) : null,
+    provider_phone: raw.provider_phone ? String(raw.provider_phone) : null,
+    category: String(raw.category ?? ''),
+    category_id: String(raw.category_id ?? ''),
+    service_title: String(raw.service_title ?? 'Service Request'),
+    description: raw.description ? String(raw.description) : null,
+    city_area: String(raw.city_area ?? ''),
+    full_address: String(raw.full_address ?? ''),
+    budget_rs: Number(raw.budget_rs ?? 0),
+    agreed_price_rs: Number(raw.agreed_price_rs ?? 0),
+    booking_type: normalizeBookingType(raw.booking_type ? String(raw.booking_type) : undefined),
+    diagnostic_fee_rs: Number(raw.diagnostic_fee_rs ?? 0),
+    quoted_repair_price_rs:
+      raw.quoted_repair_price_rs !== null && raw.quoted_repair_price_rs !== undefined
+        ? Number(raw.quoted_repair_price_rs)
+        : null,
+    quote_approved_at: raw.quote_approved_at ? String(raw.quote_approved_at) : null,
+    accepted_offer_id: raw.accepted_offer_id ? String(raw.accepted_offer_id) : null,
+    status: normalizeJobStatus(raw.status ? String(raw.status) : undefined),
+    status_updated_at: raw.status_updated_at ? String(raw.status_updated_at) : null,
+    lat: raw.lat !== null && raw.lat !== undefined ? Number(raw.lat) : null,
+    lng: raw.lng !== null && raw.lng !== undefined ? Number(raw.lng) : null,
+    cancelled_by: raw.cancelled_by ? String(raw.cancelled_by) : null,
+    cancellation_reason: raw.cancellation_reason ? String(raw.cancellation_reason) : null,
+    cancelled_at: raw.cancelled_at ? String(raw.cancelled_at) : null,
+    urgency: raw.urgency ? String(raw.urgency) : null,
+    preferred_schedule: raw.preferred_schedule ? String(raw.preferred_schedule) : null,
+    asset_name: raw.asset_name ? String(raw.asset_name) : null,
+    created_at: String(raw.created_at ?? ''),
+    completed_at: raw.completed_at ? String(raw.completed_at) : null,
+    offers_count: offers.length,
+    offers,
+  };
+}
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isDemoMode, admin } = useAuth();
-  const [loading, setLoading] = useState<boolean>(true);
+  const { admin } = useAuth();
+  const [adminDirectory, setAdminDirectory] = useState<AdminUser[]>([]);
+  const [providers, setProviders] = useState<ServiceProvider[]>([]);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [issueReports, setIssueReports] = useState<IssueReport[]>([]);
+  const [jobDisputes, setJobDisputes] = useState<JobDispute[]>([]);
+  const [ratings, setRatings] = useState<JobRating[]>([]);
+  const [themes, setThemes] = useState<AppTheme[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthSnapshot | null>(null);
+
+  const [loading, setLoading] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [lastSynced, setLastSynced] = useState<Date | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [feedWarnings, setFeedWarnings] = useState<string[]>([]);
+  const [realtimeState, setRealtimeState] = useState<RealtimeSyncState>('connecting');
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  const [providers, setProviders] = useState<ServiceProvider[]>(() => {
-    const saved = localStorage.getItem(LOCAL_PROVIDERS_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_PROVIDERS;
-  });
+  const debounceRef = useRef<number | null>(null);
+  const refreshInFlightRef = useRef<boolean>(false);
 
-  const [categories, setCategories] = useState<ServiceCategory[]>(() => {
-    const saved = localStorage.getItem(LOCAL_CATEGORIES_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_CATEGORIES;
-  });
+  const clearOperationalState = useCallback(() => {
+    setAdminDirectory([]);
+    setProviders([]);
+    setCategories([]);
+    setJobs([]);
+    setCustomers([]);
+    setIssueReports([]);
+    setJobDisputes([]);
+    setRatings([]);
+    setThemes([]);
+    setAuditLogs([]);
+    setSystemHealth(null);
+    setLastSynced(null);
+    setSyncError(null);
+    setFeedWarnings([]);
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
 
-  const [laundryPricing, setLaundryPricing] = useState<LaundryPricingItem[]>(() => {
-    const saved = localStorage.getItem(LOCAL_LAUNDRY_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_LAUNDRY_PRICING;
-  });
-
-  const [jobs, setJobs] = useState<Job[]>(() => {
-    const saved = localStorage.getItem(LOCAL_JOBS_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_JOBS;
-  });
-
-  const [customers, setCustomers] = useState<Customer[]>(() => {
-    const saved = localStorage.getItem(LOCAL_CUSTOMERS_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_CUSTOMERS;
-  });
-
-  const [issueReports, setIssueReports] = useState<IssueReport[]>(() => {
-    const saved = localStorage.getItem(LOCAL_ISSUES_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_ISSUE_REPORTS;
-  });
-
-  const [ratings, setRatings] = useState<JobRating[]>(() => {
-    const saved = localStorage.getItem(LOCAL_RATINGS_KEY);
-    return saved ? JSON.parse(saved) : INITIAL_RATINGS;
-  });
-
-  const [themes, setThemes] = useState<AppTheme[]>(() => {
-    const saved = localStorage.getItem(LOCAL_THEMES_KEY);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ensure at least one theme is active; if not, set Coral Sunset as active
-          const hasActive = parsed.some((t: AppTheme) => t.is_active);
-          if (!hasActive) {
-            const coral = parsed.find((t: AppTheme) => t.name?.toLowerCase().includes('coral'));
-            if (coral) coral.is_active = true;
-            else parsed[0].is_active = true;
-          }
-          return parsed;
-        }
-      } catch (e) {
-        // Fall back to initial themes
+  const refreshAllData = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        clearOperationalState();
+        return;
       }
-    }
-    return INITIAL_THEMES;
-  });
 
-  // Persist to local storage whenever state changes
-  useEffect(() => {
-    localStorage.setItem(LOCAL_PROVIDERS_KEY, JSON.stringify(providers));
-  }, [providers]);
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
 
-  useEffect(() => {
-    localStorage.setItem(LOCAL_CATEGORIES_KEY, JSON.stringify(categories));
-  }, [categories]);
+      if (!opts?.silent) {
+        setRefreshing(true);
+      }
 
-  useEffect(() => {
-    localStorage.setItem(LOCAL_LAUNDRY_KEY, JSON.stringify(laundryPricing));
-  }, [laundryPricing]);
+      const warnings: string[] = [];
+      let successfulCoreFeeds = 0;
 
-  useEffect(() => {
-    localStorage.setItem(LOCAL_THEMES_KEY, JSON.stringify(themes));
-  }, [themes]);
-
-  useEffect(() => {
-    localStorage.setItem(LOCAL_JOBS_KEY, JSON.stringify(jobs));
-  }, [jobs]);
-
-  useEffect(() => {
-    localStorage.setItem(LOCAL_CUSTOMERS_KEY, JSON.stringify(customers));
-  }, [customers]);
-
-  useEffect(() => {
-    localStorage.setItem(LOCAL_ISSUES_KEY, JSON.stringify(issueReports));
-  }, [issueReports]);
-
-  useEffect(() => {
-    localStorage.setItem(LOCAL_RATINGS_KEY, JSON.stringify(ratings));
-  }, [ratings]);
-
-  // Synchronize with Supabase if live mode is enabled
-  const refreshAllData = useCallback(async () => {
-    setRefreshing(true);
-    const client = getSupabaseClient();
-
-    if (client && !isDemoMode) {
       try {
-        // 1. Fetch Categories
-        let mappedCategories: ServiceCategory[] = [];
-        const { data: dbCategories, error: cErr } = await client
-          .from('service_categories')
-          .select('*')
-          .order('display_order', { ascending: true });
-
-        if (!cErr && dbCategories !== null) {
-          mappedCategories = dbCategories.map((c: any) => ({
-            ...c,
-            price_range_min: Number(c.price_range_min ?? c.min_price ?? 0),
-            price_range_max: Number(c.price_range_max ?? c.max_price ?? 0),
-            is_active: c.is_active !== false,
-          }));
-          setCategories(mappedCategories);
-        }
-
-        // 2. Fetch Service Providers
-        let mappedProviders: ServiceProvider[] = [];
-        const { data: dbProviders, error: pErr } = await client
-          .from('service_providers')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (!pErr && dbProviders !== null) {
-          mappedProviders = dbProviders.map((p: any) => {
-            const matchingCat = mappedCategories.find((c) => c.id === p.category_id);
-            return {
-              ...p,
-              full_name: p.full_name || p.name || 'Service Provider',
-              phone: p.phone || p.phone_number || p.mobile || '',
-              category_name: p.category_name || matchingCat?.name || 'General Service',
-              years_experience: Number(p.years_experience ?? p.experience_years ?? 0),
-              payout_method: p.payout_method || 'Bank Transfer',
-              payout_account: p.payout_account || '',
-              cnic_front_url: p.cnic_front_url || p.cnic_front_path || '',
-              cnic_back_url: p.cnic_back_url || p.cnic_back_path || '',
-              rating_avg: Number(p.rating_avg ?? p.rating ?? p.avg_rating ?? 5.0),
-              total_completed_jobs: Number(p.total_completed_jobs ?? p.completed_jobs ?? p.jobs_count ?? 0),
-              skills: Array.isArray(p.skills)
-                ? p.skills
-                : (p.skills ? String(p.skills).split(',').map((s: string) => s.trim()).filter(Boolean) : []),
-            };
-          });
-          setProviders(mappedProviders);
-        }
-
-        // 3. Fetch Customers (from users table with fallback to customers table)
-        let rawCustomers: Customer[] = [];
-        const { data: dbUsers, error: uErr } = await client
-          .from('users')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (!uErr && dbUsers !== null) {
-          rawCustomers = dbUsers.map((u: any) => ({
-            id: u.id,
-            full_name: u.full_name || u.name || 'Registered Customer',
-            phone: u.phone || u.phone_number || u.mobile || '',
-            email: u.email || '',
-            city: u.city || u.address || 'Rawalpindi',
-            created_at: u.created_at || new Date().toISOString(),
-            total_jobs_booked: 0,
-            total_spent: 0,
-          }));
-        } else {
-          // Check fallback table 'customers'
-          const { data: dbCust, error: custErr } = await client
-            .from('customers')
+        const [
+          adminsRes,
+          categoriesRes,
+          providersRes,
+          customersRes,
+          jobsRes,
+          disputesRes,
+          issuesRes,
+          ratingsRes,
+          themesRes,
+          auditRes,
+          healthRes,
+        ] = await Promise.all([
+          client
+            .from('admin_users')
+            .select('id, email, full_name, role, is_active, created_at')
+            .order('created_at', { ascending: true }),
+          client
+            .from('service_categories')
             .select('*')
-            .order('created_at', { ascending: false });
+            .order('sort_order', { ascending: true })
+            .order('display_order', { ascending: true }),
+          client
+            .from('service_providers')
+            .select(
+              'id, phone, full_name, profile_photo_url, cnic_number, cnic_front_url, cnic_back_url, date_of_birth, home_address, city_area, service_categories, years_of_experience, service_area, service_radius_km, business_name, business_photo_url, bio, reference_name, reference_phone, payout_method, payout_account_number, status, is_online, consent_agreed, reviewed_by, reviewed_at, rejection_reason, avg_rating, total_jobs, created_at, updated_at'
+            )
+            .order('created_at', { ascending: false }),
+          client
+            .from('users')
+            .select(
+              'id, phone, full_name, city, role, notification_preference, is_verified, created_at, updated_at'
+            )
+            .eq('role', 'customer')
+            .order('created_at', { ascending: false }),
+          client
+            .from('jobs')
+            .select('*, job_offers(*)')
+            .order('created_at', { ascending: false }),
+          client
+            .from('job_disputes')
+            .select('*')
+            .order('created_at', { ascending: false }),
+          client
+            .from('issue_reports')
+            .select('*')
+            .order('created_at', { ascending: false }),
+          client
+            .from('job_ratings')
+            .select('*')
+            .order('created_at', { ascending: false }),
+          client
+            .from('app_themes')
+            .select('*')
+            .order('created_at', { ascending: true }),
+          client
+            .from('admin_audit_logs')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100),
+          client.rpc('admin_get_system_health'),
+        ]);
 
-          if (!custErr && dbCust !== null) {
-            rawCustomers = dbCust.map((u: any) => ({
-              id: u.id,
-              full_name: u.full_name || u.name || 'Registered Customer',
-              phone: u.phone || u.phone_number || u.mobile || '',
-              email: u.email || '',
-              city: u.city || u.address || 'Rawalpindi',
-              created_at: u.created_at || new Date().toISOString(),
-              total_jobs_booked: Number(u.total_jobs_booked || 0),
-              total_spent: Number(u.total_spent || 0),
-            }));
-          }
+        if (!adminsRes.error && adminsRes.data) {
+          setAdminDirectory(
+            adminsRes.data.map((a) => ({
+              id: String(a.id),
+              email: String(a.email ?? ''),
+              full_name: String(a.full_name ?? 'Admin'),
+              role: (String(a.role ?? 'reviewer').toLowerCase() as AdminUser['role']),
+              is_active: a.is_active === true,
+              created_at: String(a.created_at ?? ''),
+            }))
+          );
+        } else if (adminsRes.error) {
+          warnings.push(`admin_users: ${adminsRes.error.message}`);
         }
 
-        // 4. Fetch Jobs & Job Offers
+        let mappedCategories: ServiceCategory[] = [];
+        if (!categoriesRes.error && categoriesRes.data) {
+          mappedCategories = categoriesRes.data.map((c) =>
+            mapCategoryRow(c as Record<string, unknown>)
+          );
+          setCategories(mappedCategories);
+          successfulCoreFeeds += 1;
+        } else if (categoriesRes.error) {
+          warnings.push(`service_categories: ${categoriesRes.error.message}`);
+        }
+
+        let mappedProviders: ServiceProvider[] = [];
+        if (!providersRes.error && providersRes.data) {
+          mappedProviders = providersRes.data.map((p) =>
+            mapProviderRow(p as Record<string, unknown>)
+          );
+          setProviders(mappedProviders);
+          successfulCoreFeeds += 1;
+        } else if (providersRes.error) {
+          warnings.push(`service_providers: ${providersRes.error.message}`);
+        }
+
         let mappedJobs: Job[] = [];
-        const { data: dbJobs, error: jErr } = await client
-          .from('jobs')
-          .select('*, job_offers(*)')
-          .order('created_at', { ascending: false });
+        if (!jobsRes.error && jobsRes.data) {
+          mappedJobs = jobsRes.data.map((j) => mapJobRow(j as Record<string, unknown>));
+          setJobs(mappedJobs);
+          successfulCoreFeeds += 1;
+        } else if (jobsRes.error) {
+          warnings.push(`jobs: ${jobsRes.error.message}`);
+        }
 
-        if (!jErr && dbJobs !== null) {
-          mappedJobs = dbJobs.map((j: any) => {
-            const customer = rawCustomers.find((c) => c.id === j.customer_id);
-            const provider = mappedProviders.find((p) => p.id === j.provider_id);
-            const cat = mappedCategories.find((c) => c.id === j.category_id);
-            const finalPrice = j.final_price ?? j.price ?? j.agreed_price ?? j.amount ?? null;
-            const customerAskingPrice = j.customer_asking_price ?? j.asking_price ?? null;
-            const offers = (j.job_offers || []).map((o: any) => {
-              const offerProv = mappedProviders.find((p) => p.id === o.provider_id);
-              return {
-                ...o,
-                provider_name: o.provider_name || offerProv?.full_name || 'Provider',
-                provider_phone: o.provider_phone || offerProv?.phone || '',
-                provider_rating: Number(o.provider_rating ?? offerProv?.rating_avg ?? 5.0),
-                offer_price: Number(o.offer_price ?? o.offered_price ?? o.price ?? o.amount ?? 0),
-              };
-            });
-
+        if (!customersRes.error && customersRes.data) {
+          const customerList: Customer[] = customersRes.data.map((u) => {
+            const custId = String(u.id);
+            const custJobs = mappedJobs.filter((j) => j.customer_id === custId);
+            const totalSpentRs = custJobs
+              .filter((j) => j.status === 'completed')
+              .reduce((sum, j) => sum + (j.agreed_price_rs > 0 ? j.agreed_price_rs : 0), 0);
             return {
-              ...j,
-              customer_name: j.customer_name || customer?.full_name || 'Customer',
-              customer_phone: j.customer_phone || customer?.phone || '',
-              provider_name: j.provider_name || provider?.full_name || (j.provider_id ? 'Assigned Provider' : null),
-              provider_phone: j.provider_phone || provider?.phone || null,
-              category_name: j.category_name || cat?.name || 'General Service',
-              city: j.city || customer?.city || 'Rawalpindi',
-              customer_asking_price: customerAskingPrice ? Number(customerAskingPrice) : null,
-              final_price: finalPrice ? Number(finalPrice) : null,
-              offers_count: offers.length,
-              offers: offers,
+              id: custId,
+              phone: String(u.phone ?? ''),
+              full_name: String(u.full_name ?? 'Customer'),
+              city: u.city ? String(u.city) : null,
+              role: String(u.role ?? 'customer'),
+              notification_preference: u.notification_preference
+                ? String(u.notification_preference)
+                : null,
+              is_verified: Boolean(u.is_verified),
+              created_at: String(u.created_at ?? ''),
+              updated_at: String(u.updated_at ?? u.created_at ?? ''),
+              total_jobs_booked: custJobs.length,
+              total_spent_rs: totalSpentRs,
             };
           });
-          setJobs(mappedJobs);
+          setCustomers(customerList);
+          successfulCoreFeeds += 1;
+        } else if (customersRes.error) {
+          warnings.push(`users (customers): ${customersRes.error.message}`);
         }
 
-        // 5. Enrich customer stats from live jobs
-        const enrichedCustomers = rawCustomers.map((c) => {
-          const customerJobs = mappedJobs.filter((j) => j.customer_id === c.id);
-          const completedJobs = customerJobs.filter((j) => j.status === 'completed');
-          const totalSpent = completedJobs.reduce((sum, j) => sum + (Number(j.final_price) || 0), 0);
-          return {
-            ...c,
-            total_jobs_booked: customerJobs.length || c.total_jobs_booked,
-            total_spent: totalSpent || c.total_spent,
-          };
-        });
-        setCustomers(enrichedCustomers);
-
-        // 6. Fetch Laundry Pricing
-        const { data: dbLaundry, error: lErr } = await client
-          .from('laundry_pricing')
-          .select('*')
-          .order('suit_type', { ascending: true });
-
-        if (!lErr && dbLaundry !== null) {
-          setLaundryPricing(
-            dbLaundry.map((l: any) => ({
-              ...l,
-              price: Number(l.price || 0),
-              express_price_addon: Number(l.express_price_addon || 0),
-              turnaround_hours: Number(l.turnaround_hours || 48),
+        if (!disputesRes.error && disputesRes.data) {
+          setJobDisputes(
+            disputesRes.data.map((d) => ({
+              id: String(d.id),
+              job_id: String(d.job_id),
+              reporter_id: String(d.reporter_id),
+              reporter_role:
+                String(d.reporter_role ?? 'customer').toLowerCase() === 'provider'
+                  ? 'provider'
+                  : 'customer',
+              category: String(d.category ?? ''),
+              description: String(d.description ?? ''),
+              status: (String(d.status ?? 'open').toLowerCase() as JobDisputeStatus),
+              resolution_note: d.resolution_note ? String(d.resolution_note) : null,
+              resolved_by: d.resolved_by ? String(d.resolved_by) : null,
+              created_at: String(d.created_at ?? ''),
+              resolved_at: d.resolved_at ? String(d.resolved_at) : null,
+              updated_at: d.updated_at ? String(d.updated_at) : null,
             }))
           );
+        } else if (disputesRes.error) {
+          warnings.push(`job_disputes: ${disputesRes.error.message}`);
         }
 
-        // 7. Fetch Issue Reports
-        const { data: dbIssues, error: iErr } = await client
-          .from('issue_reports')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (!iErr && dbIssues !== null) {
+        if (!issuesRes.error && issuesRes.data) {
           setIssueReports(
-            dbIssues.map((i: any) => ({
-              ...i,
-              reporter_name: i.reporter_name || 'HomEase User',
-              reporter_phone: i.reporter_phone || '',
-              status: i.status || 'open',
+            issuesRes.data.map((i) => ({
+              id: String(i.id),
+              reporter_type:
+                String(i.reporter_type ?? 'customer').toLowerCase() === 'provider'
+                  ? 'provider'
+                  : 'customer',
+              reporter_id: String(i.reporter_id ?? ''),
+              reporter_name: String(i.reporter_name ?? 'User'),
+              reporter_phone: String(i.reporter_phone ?? ''),
+              job_id: i.job_id ? String(i.job_id) : null,
+              category: String(i.category ?? ''),
+              description: String(i.description ?? ''),
+              status: (String(i.status ?? 'open').toLowerCase() as IssueStatus),
+              internal_note: i.internal_note ? String(i.internal_note) : null,
+              resolved_by: i.resolved_by ? String(i.resolved_by) : null,
+              created_at: String(i.created_at ?? ''),
+              resolved_at: i.resolved_at ? String(i.resolved_at) : null,
             }))
           );
+        } else if (issuesRes.error) {
+          warnings.push(`issue_reports: ${issuesRes.error.message}`);
         }
 
-        // 8. Fetch Ratings
-        const { data: dbRatings, error: rErr } = await client
-          .from('job_ratings')
-          .select('*')
-          .order('created_at', { ascending: false });
+        if (!ratingsRes.error && ratingsRes.data) {
+          const customerById = new Map((customersRes.data ?? []).map((u) => [String(u.id), u]));
+          const providerById = new Map(mappedProviders.map((p) => [p.id, p]));
+          const jobById = new Map(mappedJobs.map((j) => [j.id, j]));
 
-        if (!rErr && dbRatings !== null) {
           setRatings(
-            dbRatings.map((r: any) => {
-              const cust = rawCustomers.find((c) => c.id === r.customer_id);
-              const prov = mappedProviders.find((p) => p.id === r.provider_id);
-              const jb = mappedJobs.find((j) => j.id === r.job_id);
-
+            ratingsRes.data.map((r) => {
+              const cust = customerById.get(String(r.customer_id));
+              const prov = providerById.get(String(r.provider_id));
+              const jb = jobById.get(String(r.job_id));
               return {
-                ...r,
-                rating: Number(r.rating ?? r.score ?? r.stars ?? 5),
-                review: r.review || r.comment || r.feedback || '',
-                customer_name: r.customer_name || cust?.full_name || 'Verified Customer',
-                provider_name: r.provider_name || prov?.full_name || 'Service Provider',
-                category: r.category || jb?.category_name || 'Home Service',
+                id: String(r.id),
+                job_id: String(r.job_id),
+                provider_id: String(r.provider_id),
+                customer_id: String(r.customer_id),
+                provider_phone: r.provider_phone ? String(r.provider_phone) : null,
+                customer_phone: r.customer_phone ? String(r.customer_phone) : null,
+                rating: Number(r.rating ?? 0),
+                comment: r.comment ? String(r.comment) : null,
+                created_at: String(r.created_at ?? ''),
+                customer_name: cust?.full_name
+                  ? String(cust.full_name)
+                  : jb?.customer_name || 'Customer',
+                provider_name: prov?.full_name || jb?.provider_name || 'Provider',
+                service_title: jb?.service_title || null,
+                category: jb?.category_id || jb?.category || null,
               };
             })
           );
+        } else if (ratingsRes.error) {
+          warnings.push(`job_ratings: ${ratingsRes.error.message}`);
         }
 
-        // 9. Fetch App Themes
-        const { data: dbThemes, error: thErr } = await client
-          .from('app_themes')
-          .select('*')
-          .order('created_at', { ascending: true });
-
-        if (!thErr && dbThemes !== null && dbThemes.length > 0) {
-          // If no theme in the database is marked active, ensure Coral Sunset is the active fallback
-          const hasActive = dbThemes.some((t) => t.is_active);
-          if (!hasActive) {
-            const coralIdx = dbThemes.findIndex((t) => t.name.toLowerCase().includes('coral'));
-            const targetIdx = coralIdx >= 0 ? coralIdx : 0;
-            const updated = dbThemes.map((t, idx) => ({
-              ...t,
-              is_active: idx === targetIdx,
-            }));
-            setThemes(updated);
-            // Asynchronously sync active status to DB
-            client
-              .from('app_themes')
-              .update({ is_active: true })
-              .eq('id', dbThemes[targetIdx].id)
-              .then();
-          } else {
-            setThemes(dbThemes);
-          }
-        } else if (!thErr && dbThemes !== null && dbThemes.length === 0) {
-          // DB table exists but is currently empty: seed with default themes so mobile app can query active palette
-          try {
-            await client.from('app_themes').insert([
-              {
-                name: 'Coral Sunset',
-                primary_color: '#DC5F45',
-                accent_color: '#2A9D8F',
-                background_color: '#FFFBF7',
-                text_color: '#292524',
-                is_active: true,
-              },
-              {
-                name: 'Modern Indigo',
-                primary_color: '#4338CA',
-                accent_color: '#FB923C',
-                background_color: '#F8FAFC',
-                text_color: '#0F172A',
-                is_active: false,
-              },
-            ]);
-            const { data: reseeded } = await client
-              .from('app_themes')
-              .select('*')
-              .order('created_at', { ascending: true });
-            if (reseeded && reseeded.length > 0) {
-              setThemes(reseeded);
-            }
-          } catch (seedErr) {
-            console.warn('Auto-seed app_themes note:', seedErr);
-          }
+        if (!themesRes.error && themesRes.data) {
+          setThemes(
+            themesRes.data.map((t) => ({
+              id: String(t.id),
+              name: String(t.name ?? ''),
+              primary_color: String(t.primary_color ?? '#183E34'),
+              accent_color: String(t.accent_color ?? '#5C7C6B'),
+              background_color: String(t.background_color ?? '#F5F6F1'),
+              text_color: String(t.text_color ?? '#141E1A'),
+              is_active: Boolean(t.is_active),
+              created_at: String(t.created_at ?? ''),
+              updated_at: t.updated_at ? String(t.updated_at) : null,
+            }))
+          );
+        } else if (themesRes.error) {
+          warnings.push(`app_themes: ${themesRes.error.message}`);
         }
 
-        setLastSynced(new Date());
-      } catch (err) {
-        console.warn('Live sync warning (falling back to cached data):', err);
+        if (!auditRes.error && auditRes.data) {
+          setAuditLogs(
+            auditRes.data.map((l) => ({
+              id: String(l.id),
+              actor_id: String(l.actor_id),
+              actor_email: String(l.actor_email ?? ''),
+              actor_role: String(l.actor_role ?? ''),
+              action: String(l.action ?? ''),
+              target_table: String(l.target_table ?? ''),
+              target_id: String(l.target_id ?? ''),
+              reason: l.reason ? String(l.reason) : null,
+              metadata: (l.metadata as Record<string, unknown>) ?? {},
+              created_at: String(l.created_at ?? ''),
+            }))
+          );
+        } else if (auditRes.error) {
+          warnings.push(`admin_audit_logs: ${auditRes.error.message}`);
+        }
+
+        if (!healthRes.error && healthRes.data) {
+          setSystemHealth(healthRes.data as SystemHealthSnapshot);
+        } else if (healthRes.error) {
+          warnings.push(`admin_get_system_health: ${healthRes.error.message}`);
+        }
+
+        setFeedWarnings(warnings);
+
+        if (successfulCoreFeeds > 0) {
+          setLastSynced(new Date());
+          setSyncError(null);
+        } else {
+          setSyncError(
+            warnings[0] || 'Unable to synchronize core operational data from Supabase.'
+          );
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unexpected synchronization failure.';
+        setSyncError(msg);
+      } finally {
+        refreshInFlightRef.current = false;
+        setRefreshing(false);
+        setLoading(false);
       }
-    } else {
-      setLastSynced(new Date());
-    }
+    },
+    [admin?.is_active, clearOperationalState]
+  );
 
-    setRefreshing(false);
-    setLoading(false);
-  }, [isDemoMode]);
-
+  // Initial load + periodic polling fallback + visibility refresh
   useEffect(() => {
+    if (!admin?.is_active) {
+      clearOperationalState();
+      return;
+    }
+
+    setLoading(true);
     refreshAllData();
-  }, [refreshAllData]);
 
-  // Provider Approval action
-  const approveProvider = async (id: string): Promise<{ success: boolean; error?: string }> => {
-    const now = new Date().toISOString();
-    const client = getSupabaseClient();
-
-    if (client && !isDemoMode) {
-      try {
-        const { error } = await client
-          .from('service_providers')
-          .update({
-            status: 'approved',
-            rejection_reason: null,
-            approved_at: now,
-          })
-          .eq('id', id);
-
-        if (error) {
-          return { success: false, error: error.message };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message };
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshAllData({ silent: true });
       }
+    }, POLL_INTERVAL_MS);
+
+    const staleClock = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 15_000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAllData({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(pollTimer);
+      window.clearInterval(staleClock);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [admin?.id, admin?.is_active, clearOperationalState, refreshAllData]);
+
+  // Supabase Realtime subscription with debounced refresh
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !admin?.is_active) {
+      setRealtimeState('polling');
+      return;
     }
 
-    // Update local state
-    setProviders((prev) =>
-      prev.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              status: 'approved',
-              rejection_reason: null,
-              approved_at: now,
-            }
-          : p
+    setRealtimeState('connecting');
+
+    const scheduleSync = () => {
+      if (debounceRef.current) {
+        window.clearTimeout(debounceRef.current);
+      }
+      debounceRef.current = window.setTimeout(() => {
+        refreshAllData({ silent: true });
+      }, 450);
+    };
+
+    const channel = client
+      .channel('ops-hq-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'jobs' }, scheduleSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'job_offers' }, scheduleSync)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'service_providers' },
+        scheduleSync
       )
-    );
-
-    return { success: true };
-  };
-
-  // Provider Rejection action with mandatory rejection reason
-  const rejectProvider = async (
-    id: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    if (!reason || reason.trim().length < 5) {
-      return { success: false, error: 'A specific rejection reason of at least 5 characters is required.' };
-    }
-
-    const now = new Date().toISOString();
-    const client = getSupabaseClient();
-
-    if (client && !isDemoMode) {
-      try {
-        const { error } = await client
-          .from('service_providers')
-          .update({
-            status: 'rejected',
-            rejection_reason: reason.trim(),
-            rejected_at: now,
-          })
-          .eq('id', id);
-
-        if (error) {
-          return { success: false, error: error.message };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message };
-      }
-    }
-
-    // Update local state
-    setProviders((prev) =>
-      prev.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              status: 'rejected',
-              rejection_reason: reason.trim(),
-              rejected_at: now,
-            }
-          : p
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'job_disputes' },
+        scheduleSync
       )
-    );
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'issue_reports' },
+        scheduleSync
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'service_categories' },
+        scheduleSync
+      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_themes' }, scheduleSync)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setRealtimeState('live');
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setRealtimeState('polling');
+        } else if (status === 'CLOSED') {
+          setRealtimeState('polling');
+        }
+      });
 
-    return { success: true };
-  };
-
-  // Generate signed URLs for private CNIC images
-  const fetchSignedCnicUrls = async (
-    provider: ServiceProvider
-  ): Promise<{ frontUrl: string | null; backUrl: string | null }> => {
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      // If URLs already present, return them; otherwise if relative paths stored in url columns, sign them
-      let front = provider.cnic_front_url || null;
-      let back = provider.cnic_back_url || null;
-
-      if (front && !front.startsWith('http')) {
-        front = (await createPrivateSignedUrl('provider-documents', front)) ||
-                (await createPrivateSignedUrl('verification-docs', front)) || front;
+    return () => {
+      if (debounceRef.current) {
+        window.clearTimeout(debounceRef.current);
       }
-      if (back && !back.startsWith('http')) {
-        back = (await createPrivateSignedUrl('provider-documents', back)) ||
-               (await createPrivateSignedUrl('verification-docs', back)) || back;
+      client.removeChannel(channel);
+    };
+  }, [admin?.id, admin?.is_active, refreshAllData]);
+
+  // Server-enforced provider verification review
+  const reviewProvider = useCallback(
+    async (
+      id: string,
+      decision: 'approved' | 'rejected',
+      reason?: string
+    ): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
       }
+
+      if (decision === 'rejected' && (!reason || reason.trim().length < 5)) {
+        return {
+          success: false,
+          error: 'Rejection requires a clear reason of at least 5 characters.',
+        };
+      }
+
+      const { data, error } = await client.rpc('admin_review_provider', {
+        p_provider_id: id,
+        p_decision: decision,
+        p_reason: decision === 'rejected' ? reason?.trim() : null,
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm provider update.',
+        };
+      }
+
+      const confirmed = mapProviderRow(data as Record<string, unknown>);
+      if (confirmed.id !== id || confirmed.status !== decision) {
+        return {
+          success: false,
+          error: 'Server returned mismatched provider review state.',
+        };
+      }
+
+      setProviders((prev) => prev.map((p) => (p.id === id ? confirmed : p)));
+      refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const fetchSignedCnicUrls = useCallback(
+    async (provider: ServiceProvider) => {
+      const [frontRes, backRes] = await Promise.all([
+        provider.cnic_front_url
+          ? createPrivateSignedUrl('provider-documents', provider.cnic_front_url)
+          : Promise.resolve({ url: null, error: null }),
+        provider.cnic_back_url
+          ? createPrivateSignedUrl('provider-documents', provider.cnic_back_url)
+          : Promise.resolve({ url: null, error: null }),
+      ]);
 
       return {
-        frontUrl: front,
-        backUrl: back,
+        frontUrl: frontRes.url,
+        backUrl: backRes.url,
+        frontError: frontRes.error,
+        backError: backRes.error,
       };
-    }
+    },
+    []
+  );
 
-    // Return mock URLs in demo mode
+  const resolveJobDispute = useCallback(
+    async (
+      disputeId: string,
+      status: JobDisputeStatus,
+      resolutionNote?: string
+    ): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      if (
+        (status === 'resolved' || status === 'dismissed') &&
+        (!resolutionNote || resolutionNote.trim().length < 5)
+      ) {
+        return {
+          success: false,
+          error: 'Closing a dispute requires a resolution note of at least 5 characters.',
+        };
+      }
+
+      const { data, error } = await client.rpc('admin_resolve_job_dispute', {
+        p_dispute_id: disputeId,
+        p_status: status,
+        p_resolution_note: resolutionNote?.trim() || null,
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm dispute update.',
+        };
+      }
+
+      const row = data as Record<string, unknown>;
+      if (String(row.id) !== disputeId || String(row.status).toLowerCase() !== status) {
+        return { success: false, error: 'Server returned mismatched dispute status.' };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const resolveIssueReport = useCallback(
+    async (
+      reportId: string,
+      status: IssueStatus,
+      internalNote?: string
+    ): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      if (status === 'resolved' && (!internalNote || internalNote.trim().length < 5)) {
+        return {
+          success: false,
+          error: 'Resolving an issue report requires an internal note of at least 5 characters.',
+        };
+      }
+
+      const { data, error } = await client.rpc('admin_resolve_issue_report', {
+        p_report_id: reportId,
+        p_status: status,
+        p_internal_note: internalNote?.trim() || null,
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm issue report update.',
+        };
+      }
+
+      const row = data as Record<string, unknown>;
+      if (String(row.id) !== reportId || String(row.status).toLowerCase() !== status) {
+        return { success: false, error: 'Server returned mismatched issue report status.' };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const upsertCategory = useCallback(
+    async (input: CategoryUpsertInput): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_upsert_service_category', {
+        p_id: input.id ?? null,
+        p_slug: input.slug,
+        p_name: input.name,
+        p_display_name_en: input.display_name_en,
+        p_display_name_ur: input.display_name_ur,
+        p_icon: input.icon,
+        p_pricing_type: input.pricing_type,
+        p_default_booking_type: input.default_booking_type,
+        p_default_diagnostic_fee_rs: input.default_diagnostic_fee_rs,
+        p_price_min_rs: input.price_min_rs,
+        p_price_max_rs: input.price_max_rs,
+        p_reference_price_text: input.reference_price_text,
+        p_is_featured: input.is_featured,
+        p_is_popular: input.is_popular,
+        p_is_active: input.is_active,
+        p_display_order: input.display_order,
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm category update.',
+        };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const toggleCategoryActive = useCallback(
+    async (id: string, isActive: boolean): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_toggle_service_category', {
+        p_id: id,
+        p_is_active: isActive,
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm category toggle.',
+        };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const reorderCategories = useCallback(
+    async (orderedIds: string[]): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_reorder_service_categories', {
+        p_category_ids: orderedIds,
+      });
+
+      if (error || !Array.isArray(data)) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm category reorder.',
+        };
+      }
+
+      setCategories(data.map((c) => mapCategoryRow(c as Record<string, unknown>)));
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const activateTheme = useCallback(
+    async (themeId: string): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_set_active_theme', {
+        p_theme_id: themeId,
+      });
+
+      if (error || !Array.isArray(data)) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm active theme update.',
+        };
+      }
+
+      const activated = data.find((t) => String(t.id) === themeId && t.is_active === true);
+      if (!activated) {
+        return { success: false, error: 'Target theme activation was not confirmed.' };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const resolveAdminLabel = useCallback(
+    (adminId: string | null | undefined): string => {
+      if (!adminId) return '—';
+      const found = adminDirectory.find((a) => a.id === adminId);
+      if (found) return `${found.full_name} (${found.role.replace('_', ' ')})`;
+      if (adminId.length > 12) return `${adminId.slice(0, 8)}…`;
+      return adminId;
+    },
+    [adminDirectory]
+  );
+
+  const metrics: OpsMetrics = useMemo(() => {
+    const now = new Date(nowTick);
+    const startOfWeek = new Date(now);
+    startOfWeek.setDate(now.getDate() - now.getDay());
+    startOfWeek.setHours(0, 0, 0, 0);
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const jobsByStatus = jobs.reduce((acc, j) => {
+      acc[j.status] = (acc[j.status] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+
+    const completedJobs = jobs.filter((j) => j.status === 'completed');
+    const completedThisWeek = completedJobs.filter((j) => {
+      const ref = j.completed_at || j.created_at;
+      return ref ? new Date(ref) >= startOfWeek : false;
+    }).length;
+    const completedThisMonth = completedJobs.filter((j) => {
+      const ref = j.completed_at || j.created_at;
+      return ref ? new Date(ref) >= startOfMonth : false;
+    }).length;
+
+    const unresolvedJobsCount = jobs.filter((j) => UNRESOLVED_JOB_STATUSES.has(j.status)).length;
+    const inFieldJobsCount = jobs.filter((j) => IN_FIELD_JOB_STATUSES.has(j.status)).length;
+    const awaitingConfirmationCount = jobsByStatus['awaiting_customer_confirmation'] || 0;
+    const pendingQuoteApprovalCount = jobs.filter((j) => needsQuoteApproval(j)).length;
+    const delayedJobsCount = jobs.filter((j) => isJobDelayed(j, nowTick)).length;
+
+    const openJobDisputesCount = jobDisputes.filter(
+      (d) => d.status === 'open' || d.status === 'under_review'
+    ).length;
+    const openIssueReportsCount = issueReports.filter(
+      (i) => i.status === 'open' || i.status === 'investigating'
+    ).length;
+
+    const ratingsSum = ratings.reduce((sum, r) => sum + r.rating, 0);
+    const avgRating = ratings.length > 0 ? Number((ratingsSum / ratings.length).toFixed(2)) : null;
+
     return {
-      frontUrl: provider.cnic_front_url || null,
-      backUrl: provider.cnic_back_url || null,
+      totalCustomers: customers.length,
+      totalProviders: providers.length,
+      pendingProviders: providers.filter((p) => p.status === 'pending').length,
+      approvedProviders: providers.filter((p) => p.status === 'approved').length,
+      rejectedProviders: providers.filter((p) => p.status === 'rejected').length,
+      onlineApprovedProviders: providers.filter((p) => p.status === 'approved' && p.is_online).length,
+      totalJobs: jobs.length,
+      unresolvedJobsCount,
+      inFieldJobsCount,
+      awaitingConfirmationCount,
+      pendingQuoteApprovalCount,
+      delayedJobsCount,
+      jobsByStatus,
+      completedThisWeek,
+      completedThisMonth,
+      openJobDisputesCount,
+      openIssueReportsCount,
+      totalOpenExceptionsCount: openJobDisputesCount + openIssueReportsCount,
+      avgRating,
+      ratingsCount: ratings.length,
     };
-  };
+  }, [customers.length, issueReports, jobDisputes, jobs, nowTick, providers, ratings]);
 
-  // Category management
-  const addCategory = async (cat: Omit<ServiceCategory, 'id'>) => {
-    const newId = `cat-${cat.slug || Date.now()}`;
-    const newCategory: ServiceCategory = {
-      ...cat,
-      id: newId,
-      display_order: categories.length + 1,
-    };
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('service_categories').insert(newCategory);
-      } catch (e) {
-        console.error('Failed to add category to Supabase:', e);
-      }
-    }
-
-    setCategories((prev) => [...prev, newCategory]);
-  };
-
-  const updateCategory = async (id: string, updates: Partial<ServiceCategory>) => {
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('service_categories').update(updates).eq('id', id);
-      } catch (e) {
-        console.error('Failed to update category in Supabase:', e);
-      }
-    }
-
-    setCategories((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, ...updates } : c))
-    );
-  };
-
-  const deleteCategory = async (id: string) => {
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('service_categories').delete().eq('id', id);
-      } catch (e) {
-        console.error('Failed to delete category in Supabase:', e);
-      }
-    }
-
-    setCategories((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const reorderCategory = async (id: string, direction: 'up' | 'down') => {
-    const index = categories.findIndex((c) => c.id === id);
-    if (index === -1) return;
-    if (direction === 'up' && index === 0) return;
-    if (direction === 'down' && index === categories.length - 1) return;
-
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    const reordered = [...categories];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(targetIndex, 0, moved);
-
-    // Reassign display_order sequentially
-    const updated = reordered.map((cat, idx) => ({
-      ...cat,
-      display_order: idx + 1,
-    }));
-
-    setCategories(updated);
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await Promise.all(
-          updated.map((c) =>
-            client
-              .from('service_categories')
-              .update({ display_order: c.display_order })
-              .eq('id', c.id)
-          )
-        );
-      } catch (e) {
-        console.error('Failed to update categories order in Supabase:', e);
-      }
-    }
-  };
-
-  const toggleCategoryActive = async (id: string) => {
-    const target = categories.find((c) => c.id === id);
-    if (!target) return;
-    await updateCategory(id, { is_active: !target.is_active });
-  };
-
-  // Laundry Pricing CRUD
-  const addLaundryPricing = async (item: Omit<LaundryPricingItem, 'id' | 'updated_at'>) => {
-    const newItem: LaundryPricingItem = {
-      ...item,
-      id: `lp-${Date.now()}`,
-      updated_at: new Date().toISOString(),
-    };
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('laundry_pricing').insert(newItem);
-      } catch (e) {
-        console.error('Failed to add laundry pricing to Supabase:', e);
-      }
-    }
-
-    setLaundryPricing((prev) => [...prev, newItem]);
-  };
-
-  const updateLaundryPricing = async (id: string, updates: Partial<LaundryPricingItem>) => {
-    const timestampedUpdates = {
-      ...updates,
-      updated_at: new Date().toISOString(),
-    };
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('laundry_pricing').update(timestampedUpdates).eq('id', id);
-      } catch (e) {
-        console.error('Failed to update laundry pricing in Supabase:', e);
-      }
-    }
-
-    setLaundryPricing((prev) =>
-      prev.map((l) => (l.id === id ? { ...l, ...timestampedUpdates } : l))
-    );
-  };
-
-  const deleteLaundryPricing = async (id: string) => {
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('laundry_pricing').delete().eq('id', id);
-      } catch (e) {
-        console.error('Failed to delete laundry pricing in Supabase:', e);
-      }
-    }
-
-    setLaundryPricing((prev) => prev.filter((l) => l.id !== id));
-  };
-
-  // Issue report resolution
-  const resolveIssueReport = async (
-    reportId: string,
-    internalNote: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    if (!internalNote || internalNote.trim().length < 5) {
-      return { success: false, error: 'Please enter an internal note explaining the resolution.' };
-    }
-
-    const now = new Date().toISOString();
-    const resolverName = admin?.full_name || 'Admin User';
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        const { error } = await client
-          .from('issue_reports')
-          .update({
-            status: 'resolved',
-            internal_note: internalNote.trim(),
-            resolved_by: resolverName,
-            resolved_at: now,
-          })
-          .eq('id', reportId);
-
-        if (error) {
-          return { success: false, error: error.message };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message };
-      }
-    }
-
-    setIssueReports((prev) =>
-      prev.map((r) =>
-        r.id === reportId
-          ? {
-              ...r,
-              status: 'resolved',
-              internal_note: internalNote.trim(),
-              resolved_by: resolverName,
-              resolved_at: now,
-            }
-          : r
-      )
-    );
-
-    return { success: true };
-  };
-
-  const updateIssueStatus = async (reportId: string, status: 'open' | 'investigating' | 'resolved') => {
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        await client.from('issue_reports').update({ status }).eq('id', reportId);
-      } catch (e) {
-        console.error('Failed to update issue status:', e);
-      }
-    }
-
-    setIssueReports((prev) =>
-      prev.map((r) => (r.id === reportId ? { ...r, status } : r))
-    );
-  };
-
-  // Theme management actions: resilient, multi-strategy database synchronization
-  const setActiveTheme = async (
-    themeId: string
-  ): Promise<{ success: boolean; error?: string; warning?: string }> => {
-    const targetTheme = themes.find((t) => t.id === themeId);
-    if (!targetTheme) {
-      return { success: false, error: 'Theme not found in configured palettes' };
-    }
-
-    const client = getSupabaseClient();
-    let dbWarning: string | undefined = undefined;
-
-    if (client && !isDemoMode) {
-      try {
-        // Step 1: Deactivate any currently active themes in DB
-        // (Enforces database unique constraint on is_active = true)
-        const { error: resetErr } = await client
-          .from('app_themes')
-          .update({ is_active: false })
-          .eq('is_active', true);
-
-        if (resetErr) {
-          console.warn('Supabase deactivation note:', resetErr.message);
-        }
-
-        // Step 2: Activate the chosen theme
-        let activatedInDb = false;
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(themeId);
-
-        // Attempt 2A: Update by ID if themeId is a valid UUID
-        if (isUuid) {
-          const { data: updatedById, error: idErr } = await client
-            .from('app_themes')
-            .update({ is_active: true })
-            .eq('id', themeId)
-            .select();
-
-          if (!idErr && updatedById && updatedById.length > 0) {
-            activatedInDb = true;
-          }
-        }
-
-        // Attempt 2B: Update by Name (case-insensitive) if ID update did not match
-        if (!activatedInDb && targetTheme.name) {
-          const { data: updatedByName, error: nameErr } = await client
-            .from('app_themes')
-            .update({ is_active: true })
-            .ilike('name', targetTheme.name)
-            .select();
-
-          if (!nameErr && updatedByName && updatedByName.length > 0) {
-            activatedInDb = true;
-          }
-        }
-
-        // Attempt 2C: If the theme is not yet in the DB table, insert it as active
-        if (!activatedInDb) {
-          const { data: inserted, error: insErr } = await client
-            .from('app_themes')
-            .insert({
-              name: targetTheme.name,
-              primary_color: targetTheme.primary_color,
-              accent_color: targetTheme.accent_color,
-              background_color: targetTheme.background_color,
-              text_color: targetTheme.text_color,
-              is_active: true,
-            })
-            .select();
-
-          if (!insErr && inserted && inserted.length > 0) {
-            activatedInDb = true;
-          } else if (insErr) {
-            console.warn('Supabase theme insertion note:', insErr.message);
-            dbWarning = `Local palette applied. Note: ${insErr.message}`;
-          }
-        }
-
-        // Re-sync all themes from DB so we have fresh state & proper generated UUIDs
-        const { data: latestThemes, error: syncErr } = await client
-          .from('app_themes')
-          .select('*')
-          .order('created_at', { ascending: true });
-
-        if (!syncErr && latestThemes && latestThemes.length > 0) {
-          setThemes(latestThemes);
-          localStorage.setItem(LOCAL_THEMES_KEY, JSON.stringify(latestThemes));
-          return { success: true, warning: dbWarning };
-        }
-      } catch (err: any) {
-        console.warn('Database sync encountered an issue, switching locally:', err);
-        dbWarning = `Palette switched locally. Note: ${err.message || 'Database could not be updated'}`;
-      }
-    }
-
-    // Always update local state & localStorage so UI immediately switches without getting stuck
-    setThemes((prev) => {
-      const updated = prev.map((t) => ({
-        ...t,
-        is_active: t.id === themeId || t.name.toLowerCase() === targetTheme.name.toLowerCase(),
-      }));
-      localStorage.setItem(LOCAL_THEMES_KEY, JSON.stringify(updated));
-      return updated;
-    });
-
-    return { success: true, warning: dbWarning };
-  };
-
-  const createTheme = async (
-    themeData: Omit<AppTheme, 'id' | 'created_at' | 'is_active'>
-  ): Promise<{ success: boolean; error?: string; theme?: AppTheme }> => {
-    const client = getSupabaseClient();
-    const newTheme: AppTheme = {
-      ...themeData,
-      id: `theme-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      is_active: false,
-      created_at: new Date().toISOString(),
-    };
-
-    if (client && !isDemoMode) {
-      try {
-        const { data, error } = await client
-          .from('app_themes')
-          .insert({
-            name: themeData.name,
-            primary_color: themeData.primary_color,
-            accent_color: themeData.accent_color,
-            background_color: themeData.background_color,
-            text_color: themeData.text_color,
-            is_active: false,
-          })
-          .select()
-          .single();
-
-        if (error) {
-          console.error('Error creating app theme:', error);
-          return { success: false, error: error.message };
-        }
-
-        if (data) {
-          setThemes((prev) => [...prev, data]);
-          return { success: true, theme: data };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message || 'Failed to create theme in database' };
-      }
-    }
-
-    setThemes((prev) => [...prev, newTheme]);
-    return { success: true, theme: newTheme };
-  };
-
-  const deleteTheme = async (themeId: string): Promise<{ success: boolean; error?: string }> => {
-    const target = themes.find((t) => t.id === themeId);
-    if (!target) {
-      return { success: false, error: 'Theme not found' };
-    }
-    if (target.is_active) {
-      return { success: false, error: 'Cannot delete the active theme. Activate another theme first.' };
-    }
-
-    const client = getSupabaseClient();
-    if (client && !isDemoMode) {
-      try {
-        const { error } = await client.from('app_themes').delete().eq('id', themeId);
-        if (error) {
-          return { success: false, error: error.message };
-        }
-      } catch (err: any) {
-        return { success: false, error: err.message || 'Failed to delete theme' };
-      }
-    }
-
-    setThemes((prev) => prev.filter((t) => t.id !== themeId));
-    return { success: true };
-  };
-
-  // Computed platform metrics
-  const now = new Date();
-  const startOfWeek = new Date(now);
-  startOfWeek.setDate(now.getDate() - now.getDay());
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  const completedJobs = jobs.filter((j) => j.status === 'completed');
-  const completedThisWeek = completedJobs.filter((j) => {
-    const d = j.completed_at ? new Date(j.completed_at) : new Date(j.created_at);
-    return d >= startOfWeek;
-  }).length;
-
-  const completedThisMonth = completedJobs.filter((j) => {
-    const d = j.completed_at ? new Date(j.completed_at) : new Date(j.created_at);
-    return d >= startOfMonth;
-  }).length;
-
-  const jobsByStatus = jobs.reduce((acc, job) => {
-    acc[job.status] = (acc[job.status] || 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
-
-  // Stuck jobs: searching for more than 24 hours
-  const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const stuckJobsCount = jobs.filter(
-    (j) => j.status === 'searching' && new Date(j.created_at) < twentyFourHoursAgo
-  ).length;
-
-  const ratingsSum = ratings.reduce((sum, r) => sum + r.rating, 0);
-  const avgRating = ratings.length > 0 ? Number((ratingsSum / ratings.length).toFixed(2)) : 5.0;
-
-  const metrics = {
-    totalCustomers: customers.length,
-    totalProviders: providers.length,
-    pendingProviders: providers.filter((p) => p.status === 'pending').length,
-    approvedProviders: providers.filter((p) => p.status === 'approved').length,
-    rejectedProviders: providers.filter((p) => p.status === 'rejected').length,
-    totalJobs: jobs.length,
-    jobsByStatus,
-    completedThisWeek,
-    completedThisMonth,
-    openIssuesCount: issueReports.filter((r) => r.status === 'open' || r.status === 'investigating').length,
-    avgRating,
-    stuckJobsCount,
-  };
+  const isStale = Boolean(
+    lastSynced && nowTick - lastSynced.getTime() > STALE_THRESHOLD_MS
+  );
 
   return (
     <DataContext.Provider
       value={{
+        adminDirectory,
         providers,
         categories,
-        laundryPricing,
         jobs,
         customers,
         issueReports,
+        jobDisputes,
         ratings,
         themes,
+        auditLogs,
+        systemHealth,
         loading,
         refreshing,
         lastSynced,
+        syncError,
+        feedWarnings,
+        realtimeState,
+        isStale,
         refreshAllData,
-        approveProvider,
-        rejectProvider,
+        reviewProvider,
         fetchSignedCnicUrls,
-        addCategory,
-        updateCategory,
-        deleteCategory,
-        reorderCategory,
-        toggleCategoryActive,
-        addLaundryPricing,
-        updateLaundryPricing,
-        deleteLaundryPricing,
+        resolveJobDispute,
         resolveIssueReport,
-        updateIssueStatus,
-        setActiveTheme,
-        createTheme,
-        deleteTheme,
+        upsertCategory,
+        toggleCategoryActive,
+        reorderCategories,
+        activateTheme,
+        resolveAdminLabel,
         metrics,
       }}
     >

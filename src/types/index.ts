@@ -1,133 +1,164 @@
+export type AdminRole = 'super_admin' | 'admin' | 'reviewer';
+
 export type ProviderStatus = 'pending' | 'approved' | 'rejected';
 
-export type JobStatus = 
-  | 'searching' 
-  | 'accepted' 
-  | 'in_progress' 
-  | 'awaiting_confirmation' 
-  | 'completed' 
+export type JobStatus =
+  | 'searching'
+  | 'accepted'
+  | 'on_the_way'
+  | 'arrived'
+  | 'in_progress'
+  | 'awaiting_customer_confirmation'
+  | 'completed'
   | 'cancelled';
+
+export type BookingType = 'instant' | 'diagnostic' | 'custom_quote';
 
 export type IssueStatus = 'open' | 'investigating' | 'resolved';
 
-export type AdminRole = 'super_admin' | 'admin' | 'reviewer';
+export type JobDisputeStatus = 'open' | 'under_review' | 'resolved' | 'dismissed';
+
+export type ActiveTab =
+  | 'operations'
+  | 'requests'
+  | 'providers'
+  | 'customers'
+  | 'exceptions'
+  | 'pricing'
+  | 'system_health';
 
 export interface AdminUser {
   id: string;
   email: string;
   full_name: string;
   role: AdminRole;
-  is_active?: boolean;
+  is_active: boolean;
   created_at: string;
 }
 
 export interface ServiceProvider {
   id: string;
-  user_id: string;
-  full_name: string;
   phone: string;
-  email: string;
-  city: string;
-  address: string;
-  category_id: string;
-  category_name: string;
-  profile_photo_url: string;
+  full_name: string;
+  profile_photo_url: string | null;
   cnic_number: string;
-  cnic_front_url: string;
-  cnic_back_url: string;
-  dob: string;
-  years_experience: number;
-  payout_method: string;
-  payout_account: string;
-  skills: string[];
-  bio: string;
-  reference_name: string;
-  reference_relation: string;
-  reference_phone: string;
+  cnic_front_url: string | null;
+  cnic_back_url: string | null;
+  date_of_birth: string | null;
+  home_address: string | null;
+  city_area: string | null;
+  service_categories: string[];
+  years_of_experience: string | null;
+  service_area: string | null;
+  service_radius_km: number | null;
+  business_name: string | null;
+  business_photo_url: string | null;
+  bio: string | null;
+  reference_name: string | null;
+  reference_phone: string | null;
+  payout_method: string | null;
+  payout_account_number: string | null;
   status: ProviderStatus;
-  rejection_reason?: string | null;
+  is_online: boolean;
+  consent_agreed: boolean;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+  avg_rating: number | null;
+  total_jobs: number;
   created_at: string;
-  approved_at?: string | null;
-  rejected_at?: string | null;
-  rating_avg: number;
-  total_completed_jobs: number;
+  updated_at: string;
 }
 
 export interface ServiceCategory {
   id: string;
-  name: string;
   slug: string;
+  name: string;
+  display_name_en: string | null;
+  display_name_ur: string | null;
   icon: string;
   pricing_type: 'hourly' | 'fixed' | 'per_unit';
   price_range_min: number;
   price_range_max: number;
+  price_min_rs: number;
+  price_max_rs: number;
   reference_price_text: string;
+  default_booking_type: BookingType;
+  default_diagnostic_fee_rs: number;
   is_featured: boolean;
   is_popular: boolean;
   is_active: boolean;
   display_order: number;
-}
-
-export interface LaundryPricingItem {
-  id: string;
-  suit_type: string;
-  service_type: 'wash_and_iron' | 'iron_only' | 'dry_clean';
-  service_name: string;
-  price: number;
-  express_price_addon: number;
-  turnaround_hours: number;
-  updated_at: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string | null;
 }
 
 export interface JobOffer {
   id: string;
   job_id: string;
-  provider_id: string;
+  provider_id: string | null;
   provider_name: string;
   provider_phone: string;
-  provider_rating: number;
-  offer_price: number;
-  notes: string;
-  status: 'submitted' | 'accepted' | 'rejected' | 'withdrawn';
+  offer_price_rs: number;
+  counter_price_rs: number | null;
+  distance_km: number | null;
+  provider_rating: number | null;
+  offer_note: string | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'withdrawn';
   created_at: string;
+  updated_at: string;
 }
 
 export interface Job {
   id: string;
-  customer_id: string;
+  customer_id: string | null;
   customer_name: string;
   customer_phone: string;
-  provider_id?: string | null;
-  provider_name?: string | null;
-  provider_phone?: string | null;
+  provider_id: string | null;
+  provider_name: string | null;
+  provider_phone: string | null;
+  category: string;
   category_id: string;
-  category_name: string;
-  title: string;
-  description: string;
-  address: string;
-  city: string;
+  service_title: string;
+  description: string | null;
+  city_area: string;
+  full_address: string;
+  budget_rs: number;
+  agreed_price_rs: number;
+  booking_type: BookingType;
+  diagnostic_fee_rs: number;
+  quoted_repair_price_rs: number | null;
+  quote_approved_at: string | null;
+  accepted_offer_id: string | null;
   status: JobStatus;
-  customer_asking_price?: number | null;
-  final_price?: number | null;
+  status_updated_at: string | null;
+  lat: number | null;
+  lng: number | null;
+  cancelled_by: string | null;
+  cancellation_reason: string | null;
+  cancelled_at: string | null;
+  urgency: string | null;
+  preferred_schedule: string | null;
+  asset_name: string | null;
   created_at: string;
-  accepted_at?: string | null;
-  started_at?: string | null;
-  completed_at?: string | null;
-  cancelled_at?: string | null;
-  rating?: number | null;
+  completed_at: string | null;
   offers_count: number;
-  offers?: JobOffer[];
+  offers: JobOffer[];
 }
 
 export interface Customer {
   id: string;
-  full_name: string;
   phone: string;
-  email: string;
-  city: string;
+  full_name: string;
+  city: string | null;
+  role: string;
+  notification_preference: string | null;
+  is_verified: boolean;
   created_at: string;
+  updated_at: string;
   total_jobs_booked: number;
-  total_spent: number;
+  total_spent_rs: number;
 }
 
 export interface IssueReport {
@@ -136,27 +167,45 @@ export interface IssueReport {
   reporter_id: string;
   reporter_name: string;
   reporter_phone: string;
-  job_id?: string | null;
+  job_id: string | null;
   category: string;
   description: string;
   status: IssueStatus;
-  internal_note?: string | null;
-  resolved_by?: string | null;
+  internal_note: string | null;
+  resolved_by: string | null;
   created_at: string;
-  resolved_at?: string | null;
+  resolved_at: string | null;
+}
+
+export interface JobDispute {
+  id: string;
+  job_id: string;
+  reporter_id: string;
+  reporter_role: 'customer' | 'provider';
+  category: string;
+  description: string;
+  status: JobDisputeStatus;
+  resolution_note: string | null;
+  resolved_by: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  updated_at: string | null;
 }
 
 export interface JobRating {
   id: string;
   job_id: string;
-  customer_id: string;
-  customer_name: string;
   provider_id: string;
-  provider_name: string;
-  category: string;
+  customer_id: string;
+  provider_phone: string | null;
+  customer_phone: string | null;
   rating: number;
-  review: string;
+  comment: string | null;
   created_at: string;
+  customer_name: string;
+  provider_name: string;
+  service_title: string | null;
+  category: string | null;
 }
 
 export interface AppTheme {
@@ -168,15 +217,44 @@ export interface AppTheme {
   text_color: string;
   is_active: boolean;
   created_at: string;
+  updated_at: string | null;
 }
 
-export type ActiveTab = 
-  | 'dashboard' 
-  | 'providers' 
-  | 'categories' 
-  | 'jobs' 
-  | 'customers' 
-  | 'issues' 
-  | 'ratings'
-  | 'themes'
-  | 'settings';
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string;
+  actor_email: string;
+  actor_role: string;
+  action: string;
+  target_table: string;
+  target_id: string;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SystemHealthSnapshot {
+  server_time_utc: string;
+  month_key: string;
+  otp_budget: {
+    paid_attempts: number;
+    monthly_limit: number;
+    updated_at: string | null;
+  };
+  ai_usage: {
+    requests_today: number;
+    active_users_today: number;
+    requests_last_7d: number;
+    per_user_daily_limit: number;
+  };
+  active_theme: {
+    id: string;
+    name: string;
+    primary_color: string;
+    accent_color: string;
+    background_color: string;
+    text_color: string;
+  } | null;
+}
+
+export type RealtimeSyncState = 'connecting' | 'live' | 'polling' | 'error';

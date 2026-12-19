@@ -1,23 +1,46 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --he-canvas: #F5F6F1;
+    --he-surface: #FFFFFF;
+    --he-surface-subtle: #F9FAF6;
+    --he-border: #DDE2D8;
+    --he-forest: #183E34;
+    --he-forest-deep: #112C25;
+    --he-sage: #5C7C6B;
+    --he-ink: #141E1A;
+    --he-muted: #52605A;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Instrument Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--he-canvas);
+    color: var(--he-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 }
 
-/* Custom crisp scrollbar for dense admin tables */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Restrained scrollbar for operational tables */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #ECEEE6;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #C5CCC0;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #9CA696;
 }

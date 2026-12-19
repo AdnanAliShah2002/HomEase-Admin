@@ -1,112 +1,144 @@
 import React from 'react';
 import {
   RefreshCw,
-  Database,
   Shield,
   LogOut,
-  Sliders,
-  Sparkles,
+  Menu,
+  Radio,
+  AlertTriangle,
+  Clock,
 } from 'lucide-react';
+import { ActiveTab } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 
 interface HeaderProps {
-  onOpenSettings: () => void;
+  activeTab: ActiveTab;
+  onOpenMobileMenu: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
-  const { admin, logout, isDemoMode, switchMode } = useAuth();
-  const { refreshing, lastSynced, refreshAllData } = useData();
+const TAB_TITLES: Record<ActiveTab, { title: string; subtitle: string }> = {
+  operations: {
+    title: 'Operations Overview',
+    subtitle: 'Exception-driven queue across dispatch, provider readiness, and confirmations',
+  },
+  requests: {
+    title: 'Service Requests',
+    subtitle: 'Authoritative booking lifecycle, offers, quotations, and field assignment',
+  },
+  providers: {
+    title: 'Providers',
+    subtitle: 'Identity vetting, CNIC verification, and active vertical availability',
+  },
+  customers: {
+    title: 'Customers',
+    subtitle: 'Verified customer accounts and authoritative booking history',
+  },
+  exceptions: {
+    title: 'Exceptions & Disputes',
+    subtitle: 'Unified triage across job_disputes and issue_reports with auditable resolution',
+  },
+  pricing: {
+    title: 'Pricing & Verticals',
+    subtitle: 'Four core service verticals, diagnostic fees, and booking modes',
+  },
+  system_health: {
+    title: 'System Health & Governance',
+    subtitle: 'AI intake usage, OTP budget utilization, runtime palette, and admin audit trail',
+  },
+};
+
+export const Header: React.FC<HeaderProps> = ({ activeTab, onOpenMobileMenu }) => {
+  const { admin, logout } = useAuth();
+  const { refreshing, lastSynced, syncError, isStale, realtimeState, refreshAllData } = useData();
+  const heading = TAB_TITLES[activeTab];
 
   return (
-    <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-      <div className="flex items-center gap-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-teal-700 text-white flex items-center justify-center font-bold text-lg shadow-sm">
-            H
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-lg tracking-tight text-slate-900">
-                HomEase
-              </span>
-              <span className="bg-teal-50 text-teal-800 text-[10px] font-bold px-1.5 py-0.5 rounded border border-teal-200 uppercase tracking-wider">
-                Ops Admin
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 hidden sm:block">
-              Internal Verification, Dispatch & Catalog Console
-            </p>
-          </div>
-        </div>
+    <header className="h-16 bg-white border-b border-[#DDE2D8] px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+      <div className="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          className="lg:hidden p-2 rounded-lg text-[#52605A] hover:bg-[#F5F6F1] border border-[#DDE2D8] cursor-pointer"
+          aria-label="Open navigation"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
 
-        {/* Live vs Demo pill */}
-        <div className="ml-4 hidden md:flex items-center gap-2">
-          {isDemoMode ? (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-              <span className="font-semibold">Demo Sandbox Mode</span>
-              <button
-                onClick={onOpenSettings}
-                className="ml-1 text-[11px] text-amber-700 underline font-medium hover:text-amber-900 cursor-pointer"
-              >
-                Connect Supabase
-              </button>
-            </div>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs">
-              <Database className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
-              <span className="font-semibold">Live Supabase Sync</span>
-              <button
-                onClick={onOpenSettings}
-                className="ml-1 text-[11px] text-emerald-700 underline font-medium hover:text-emerald-900 cursor-pointer"
-              >
-                Config / RLS
-              </button>
-            </div>
-          )}
+        <div className="min-w-0">
+          <h1 className="text-sm sm:text-base font-bold text-[#141E1A] tracking-tight truncate">
+            {heading.title}
+          </h1>
+          <p className="text-[11px] text-[#52605A] hidden md:block truncate">
+            {heading.subtitle}
+          </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        {/* Refresh button */}
+      <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+        {/* Truthful sync indicator */}
+        <div
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${
+            syncError
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : isStale
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-[#F4F7F3] border-[#D4DFD5] text-[#183E34]'
+          }`}
+        >
+          {syncError ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+          ) : isStale ? (
+            <Clock className="w-3.5 h-3.5 text-amber-600" />
+          ) : (
+            <Radio
+              className={`w-3.5 h-3.5 ${
+                realtimeState === 'live' ? 'text-emerald-700' : 'text-[#5C7C6B]'
+              }`}
+            />
+          )}
+          <span>
+            {syncError
+              ? 'Sync error'
+              : isStale
+              ? 'Stale data'
+              : realtimeState === 'live'
+              ? 'Live sync'
+              : 'Polling (30s)'}
+          </span>
+          <span className="text-[#708078] font-mono tabular-nums">
+            {lastSynced ? lastSynced.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Never'}
+          </span>
+        </div>
+
         <button
+          type="button"
           onClick={() => refreshAllData()}
           disabled={refreshing}
-          title={lastSynced ? `Last synced: ${lastSynced.toLocaleTimeString()}` : 'Sync data'}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md border border-slate-200 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#183E34] bg-[#F5F6F1] hover:bg-[#EAECE4] rounded-lg border border-[#D4DBD0] transition-colors cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-teal-600' : ''}`} />
-          <span className="hidden sm:inline">{refreshing ? 'Syncing...' : 'Sync'}</span>
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">{refreshing ? 'Syncing' : 'Refresh'}</span>
         </button>
 
-        {/* Database & RLS Migration helper button */}
-        <button
-          onClick={onOpenSettings}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-teal-900 hover:bg-teal-50 rounded-md border border-slate-200 hover:border-teal-200 transition-colors cursor-pointer"
-        >
-          <Sliders className="w-3.5 h-3.5 text-teal-700" />
-          <span className="hidden sm:inline">Supabase & RLS</span>
-        </button>
+        <div className="h-6 w-px bg-[#DDE2D8] hidden sm:block" />
 
-        {/* Admin profile & role */}
-        <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block" />
-
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <div className="text-right hidden sm:block">
-            <div className="text-xs font-semibold text-slate-800 flex items-center justify-end gap-1">
-              {admin?.full_name || 'Admin User'}
-              <Shield className="w-3.5 h-3.5 text-teal-600 inline" />
+            <div className="text-xs font-bold text-[#141E1A] flex items-center justify-end gap-1">
+              <span>{admin?.full_name}</span>
+              <Shield className="w-3.5 h-3.5 text-[#183E34]" />
             </div>
-            <div className="text-[11px] text-slate-500 capitalize">
-              {admin?.role?.replace('_', ' ') || 'Admin'}
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5C7C6B]">
+              {admin?.role.replace('_', ' ')}
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => logout()}
-            title="Sign out from Admin Web App"
-            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md border border-slate-200 hover:border-rose-200 transition-colors cursor-pointer"
+            title="Sign out"
+            className="p-2 text-[#52605A] hover:text-rose-700 hover:bg-rose-50 rounded-lg border border-[#DDE2D8] hover:border-rose-200 transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>

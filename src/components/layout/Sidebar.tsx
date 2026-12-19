@@ -1,15 +1,14 @@
 import React from 'react';
 import {
-  LayoutDashboard,
-  UserCheck,
-  Tag,
+  Activity,
   Briefcase,
+  UserCheck,
   Users,
-  AlertTriangle,
-  Star,
-  Palette,
-  Database,
+  ShieldAlert,
+  Tag,
+  HeartPulse,
   ChevronRight,
+  X,
 } from 'lucide-react';
 import { ActiveTab } from '../../types';
 import { useData } from '../../context/DataContext';
@@ -17,163 +16,193 @@ import { useData } from '../../context/DataContext';
 interface SidebarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange }) => {
-  const { metrics } = useData();
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  onTabChange,
+  mobileOpen = false,
+  onCloseMobile,
+}) => {
+  const { metrics, runtimeStatus } = (() => {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const data = useData();
+    return { metrics: data.metrics, runtimeStatus: null };
+  })();
+  void runtimeStatus;
 
-  const navItems = [
+  const navItems: Array<{
+    id: ActiveTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge: string | number | null;
+    urgent?: boolean;
+  }> = [
     {
-      id: 'dashboard' as ActiveTab,
-      label: 'Dashboard',
-      icon: LayoutDashboard,
-      badge: null,
-      color: 'text-slate-600',
+      id: 'operations',
+      label: 'Operations',
+      icon: Activity,
+      badge: metrics.delayedJobsCount > 0 ? `${metrics.delayedJobsCount} delayed` : null,
+      urgent: metrics.delayedJobsCount > 0,
     },
     {
-      id: 'providers' as ActiveTab,
-      label: 'Provider Management',
+      id: 'requests',
+      label: 'Service requests',
+      icon: Briefcase,
+      badge: metrics.unresolvedJobsCount > 0 ? metrics.unresolvedJobsCount : null,
+    },
+    {
+      id: 'providers',
+      label: 'Providers',
       icon: UserCheck,
       badge: metrics.pendingProviders > 0 ? metrics.pendingProviders : null,
-      badgeColor: 'bg-amber-100 text-amber-900 border-amber-300 font-bold',
-      highlight: metrics.pendingProviders > 0,
+      urgent: metrics.pendingProviders > 0,
     },
     {
-      id: 'categories' as ActiveTab,
-      label: 'Category & Pricing',
-      icon: Tag,
-      badge: null,
-    },
-    {
-      id: 'jobs' as ActiveTab,
-      label: 'Job Monitoring',
-      icon: Briefcase,
-      badge: metrics.stuckJobsCount > 0 ? `${metrics.stuckJobsCount} stuck` : null,
-      badgeColor: 'bg-rose-100 text-rose-800 border-rose-200',
-    },
-    {
-      id: 'customers' as ActiveTab,
-      label: 'Customer Management',
+      id: 'customers',
+      label: 'Customers',
       icon: Users,
       badge: null,
     },
     {
-      id: 'issues' as ActiveTab,
-      label: 'Issue Reports',
-      icon: AlertTriangle,
-      badge: metrics.openIssuesCount > 0 ? metrics.openIssuesCount : null,
-      badgeColor: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
-      highlight: metrics.openIssuesCount > 0,
+      id: 'exceptions',
+      label: 'Exceptions and disputes',
+      icon: ShieldAlert,
+      badge: metrics.totalOpenExceptionsCount > 0 ? metrics.totalOpenExceptionsCount : null,
+      urgent: metrics.totalOpenExceptionsCount > 0,
     },
     {
-      id: 'ratings' as ActiveTab,
-      label: 'Ratings Overview',
-      icon: Star,
-      badge: `${metrics.avgRating} ★`,
-      badgeColor: 'bg-amber-50 text-amber-800 border-amber-200',
-    },
-    {
-      id: 'themes' as ActiveTab,
-      label: 'App Themes',
-      icon: Palette,
+      id: 'pricing',
+      label: 'Pricing',
+      icon: Tag,
       badge: null,
     },
     {
-      id: 'settings' as ActiveTab,
-      label: 'Supabase & SQL Setup',
-      icon: Database,
+      id: 'system_health',
+      label: 'System health',
+      icon: HeartPulse,
       badge: null,
     },
   ];
 
-  return (
-    <aside className="w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 border-r border-slate-800 select-none">
-      {/* Platform Title in Sidebar */}
-      <div className="p-4 border-b border-slate-800">
-        <div className="flex items-center gap-2">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span className="text-xs font-bold tracking-wider text-slate-400 uppercase">
-            Ops Console v1.0
-          </span>
+  const handleSelect = (tab: ActiveTab) => {
+    onTabChange(tab);
+    onCloseMobile?.();
+  };
+
+  const content = (
+    <aside className="w-64 h-full bg-[#142B24] text-[#D8E2DC] flex flex-col shrink-0 border-r border-[#1F3E35] select-none">
+      <div className="px-5 py-4 border-b border-[#204238] flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-[#F5F6F1] text-[#183E34] flex items-center justify-center font-extrabold text-base">
+            H
+          </div>
+          <div>
+            <div className="text-sm font-bold text-white tracking-tight">HomEase</div>
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-[#94B0A2]">
+              Operations HQ
+            </div>
+          </div>
         </div>
-        <p className="text-[11px] text-slate-400 mt-1 font-mono truncate">
-          homease-prod.supabase.co
-        </p>
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="lg:hidden p-1 text-[#94B0A2] hover:text-white rounded cursor-pointer"
+            aria-label="Close navigation"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
-      {/* Navigation List */}
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-3 pt-2 pb-1.5">
-          Main Modules
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Operations navigation">
+        <div className="text-[10px] font-bold uppercase tracking-widest text-[#82A192] px-3 pt-2 pb-1.5">
+          Command Views
         </div>
 
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           const Icon = item.icon;
-
           return (
             <button
               key={item.id}
-              onClick={() => onTabChange(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              type="button"
+              onClick={() => handleSelect(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 isActive
-                  ? 'bg-teal-700 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  ? 'bg-[#F5F6F1] text-[#141E1A] shadow-xs'
+                  : 'text-[#D4DFD8] hover:bg-[#1D3B32] hover:text-white'
               }`}
             >
-              <div className="flex items-center gap-3">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <Icon
-                  className={`w-4 h-4 ${
-                    isActive ? 'text-white' : item.highlight ? 'text-amber-400' : 'text-slate-400'
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive
+                      ? 'text-[#183E34]'
+                      : item.urgent
+                      ? 'text-amber-300'
+                      : 'text-[#89A899]'
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
-              </div>
+              </span>
 
-              <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 shrink-0 ml-2">
                 {item.badge !== null && (
                   <span
-                    className={`px-1.5 py-0.5 text-[10px] rounded-full border ${
+                    className={`px-1.5 py-0.5 text-[10px] rounded-full font-bold tabular-nums ${
                       isActive
-                        ? 'bg-white/20 text-white border-white/30'
-                        : item.badgeColor || 'bg-slate-800 text-slate-300 border-slate-700'
+                        ? 'bg-[#183E34] text-white'
+                        : item.urgent
+                        ? 'bg-amber-400/20 text-amber-200 border border-amber-400/30'
+                        : 'bg-[#21443A] text-[#C8D8CF]'
                     }`}
                   >
                     {item.badge}
                   </span>
                 )}
-                {isActive && <ChevronRight className="w-3.5 h-3.5 text-teal-200" />}
-              </div>
+                {isActive && <ChevronRight className="w-3.5 h-3.5 text-[#5C7C6B]" />}
+              </span>
             </button>
           );
         })}
       </nav>
 
-      {/* Footer stats summary */}
-      <div className="p-4 border-t border-slate-800 bg-slate-950/50">
-        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-          <span>Pending Verification</span>
-          <span className="font-bold text-amber-400">{metrics.pendingProviders}</span>
+      <div className="p-4 border-t border-[#204238] bg-[#10241E] space-y-2 text-[11px]">
+        <div className="flex items-center justify-between text-[#9BB4A7]">
+          <span>Approved online pros</span>
+          <span className="font-mono font-bold text-white tabular-nums">
+            {metrics.onlineApprovedProviders}/{metrics.approvedProviders}
+          </span>
         </div>
-        <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-          <div
-            className="bg-amber-500 h-1.5 rounded-full transition-all"
-            style={{
-              width: `${
-                metrics.totalProviders > 0
-                  ? Math.min(100, (metrics.pendingProviders / metrics.totalProviders) * 100)
-                  : 0
-              }%`,
-            }}
-          />
+        <div className="flex items-center justify-between text-[#9BB4A7]">
+          <span>Unresolved requests</span>
+          <span className="font-mono font-bold text-white tabular-nums">
+            {metrics.unresolvedJobsCount}
+          </span>
         </div>
-        <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-          <span>Active In-Progress</span>
-          <span className="font-bold text-teal-400">
-            {metrics.jobsByStatus['in_progress'] || 0}
+        <div className="flex items-center justify-between text-[#9BB4A7]">
+          <span>Awaiting confirmation</span>
+          <span className="font-mono font-bold text-amber-300 tabular-nums">
+            {metrics.awaitingConfirmationCount}
           </span>
         </div>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      <div className="hidden lg:block h-full">{content}</div>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-[#141E1A]/50" onClick={onCloseMobile} />
+          <div className="relative z-10 h-full">{content}</div>
+        </div>
+      )}
+    </>
   );
 };
