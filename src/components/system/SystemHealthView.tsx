@@ -17,6 +17,7 @@ export const SystemHealthView: React.FC = () => {
   const { admin, runtimeStatus } = useAuth();
   const {
     systemHealth,
+    marketplaceIntel,
     themes,
     auditLogs,
     realtimeState,
@@ -25,6 +26,7 @@ export const SystemHealthView: React.FC = () => {
     feedWarnings,
     activateTheme,
     setAiOrchestrationConfig,
+    setMarketplaceAutomationConfig,
   } = useData();
 
   const canManageThemes = canManageCatalogAndThemes(admin?.role);
@@ -38,6 +40,15 @@ export const SystemHealthView: React.FC = () => {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [mktBusy, setMktBusy] = useState<boolean>(false);
+  const [mktFeedback, setMktFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [stage1Km, setStage1Km] = useState<string>('');
+  const [stage2Km, setStage2Km] = useState<string>('');
+  const [stage3Km, setStage3Km] = useState<string>('');
+  const [stageDelaySec, setStageDelaySec] = useState<string>('');
 
   const aiIntel = systemHealth?.ai_intelligence;
 
@@ -56,6 +67,46 @@ export const SystemHealthView: React.FC = () => {
       res.success
         ? { type: 'success', message: 'AI operational control updated and logged to admin_audit_logs.' }
         : { type: 'error', message: res.error || 'Failed to update AI controls.' }
+    );
+  };
+
+  const handleToggleSmartBookingKillSwitch = async () => {
+    if (!canManageThemes || mktBusy || !marketplaceIntel) return;
+    const next = !marketplaceIntel.config.smart_booking_enabled;
+    setMktFeedback(null);
+    setMktBusy(true);
+    const res = await setMarketplaceAutomationConfig({
+      smart_booking_enabled: next,
+      reason: `Operations ${next ? 'enabled' : 'paused'} Smart Booking automation`,
+    });
+    setMktBusy(false);
+    setMktFeedback(
+      res.success
+        ? { type: 'success', message: `Smart Booking automation ${next ? 'ENABLED' : 'PAUSED'} without affecting manual bidding.` }
+        : { type: 'error', message: res.error || 'Failed to update Smart Booking switch.' }
+    );
+  };
+
+  const handleSaveDispatchConfig = async () => {
+    if (!canManageThemes || mktBusy || !marketplaceIntel) return;
+    const s1 = Number(stage1Km || marketplaceIntel.config.dispatch_stage1_radius_km);
+    const s2 = Number(stage2Km || marketplaceIntel.config.dispatch_stage2_radius_km);
+    const s3 = Number(stage3Km || marketplaceIntel.config.dispatch_stage3_radius_km);
+    const delay = Number(stageDelaySec || marketplaceIntel.config.dispatch_stage_delay_seconds);
+    setMktFeedback(null);
+    setMktBusy(true);
+    const res = await setMarketplaceAutomationConfig({
+      stage1_km: Number.isFinite(s1) ? s1 : undefined,
+      stage2_km: Number.isFinite(s2) ? s2 : undefined,
+      stage3_km: Number.isFinite(s3) ? s3 : undefined,
+      stage_delay_sec: Number.isFinite(delay) ? delay : undefined,
+      reason: `Updated staged dispatch radii (${s1}/${s2}/${s3} km, delay ${delay}s)`,
+    });
+    setMktBusy(false);
+    setMktFeedback(
+      res.success
+        ? { type: 'success', message: 'Staged dispatch radii saved and logged to admin_audit_logs.' }
+        : { type: 'error', message: res.error || 'Failed to save dispatch settings.' }
     );
   };
 
@@ -350,6 +401,235 @@ export const SystemHealthView: React.FC = () => {
         ) : (
           <p className="text-xs text-[#6B7A73]">
             Apply <code className="font-mono">20261221_phase2_intelligence_engine.sql</code> to inspect live intelligence metrics.
+          </p>
+        )}
+      </div>
+
+      {/* Phase 4: Intelligent Dispatch & Smart Booking Automation Controls */}
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#141E1A] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#183E34]" />
+              <span>Intelligent Dispatch &amp; Smart Booking Controls</span>
+            </h3>
+            <p className="text-xs text-[#52605A] mt-0.5">
+              Staged radius expansion (10→20→40 km), manual vs automated assignments, policy audit reasons, and immediate Smart Booking kill switch.
+            </p>
+          </div>
+          {canManageThemes && marketplaceIntel && (
+            <button
+              type="button"
+              disabled={mktBusy}
+              onClick={handleToggleSmartBookingKillSwitch}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                marketplaceIntel.config.smart_booking_enabled
+                  ? 'bg-[#E9F3EE] text-[#183E34] border-[#BFD6CA] hover:bg-[#DCECE4]'
+                  : 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              Smart Booking Kill Switch: {marketplaceIntel.config.smart_booking_enabled ? 'ACTIVE' : 'PAUSED'}
+            </button>
+          )}
+        </div>
+
+        {mktFeedback && (
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+              mktFeedback.type === 'success'
+                ? 'bg-[#E9F3EE] border-[#BFD6CA] text-[#183E34]'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            {mktFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{mktFeedback.message}</span>
+          </div>
+        )}
+
+        {marketplaceIntel ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Active Dispatch Stages</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {marketplaceIntel.dispatch_summary.open_searching_jobs} open
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  S1:{marketplaceIntel.dispatch_summary.active_stage_1} · S2:{marketplaceIntel.dispatch_summary.active_stage_2} · S3:{marketplaceIntel.dispatch_summary.active_stage_3}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Smart Booking Policies</span>
+                <span className="font-mono font-extrabold text-base text-[#183E34]">
+                  {marketplaceIntel.policy_counts.active} active / {marketplaceIntel.policy_counts.executed} booked
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Cancelled: {marketplaceIntel.policy_counts.cancelled} · Expired: {marketplaceIntel.policy_counts.expired}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">7d Assignment Split</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {marketplaceIntel.assignment_breakdown_7d.manual} manual · {marketplaceIntel.assignment_breakdown_7d.smart_booking} auto
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Fastest mode: {marketplaceIntel.assignment_breakdown_7d.fastest_available}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Dispatched Targets (7d)</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {marketplaceIntel.dispatch_summary.notified_targets_7d}
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Ceiling: {marketplaceIntel.config.dispatch_stage3_radius_km} km
+                </span>
+              </div>
+            </div>
+
+            {canManageThemes && (
+              <div className="p-3.5 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8] flex flex-wrap items-end gap-3 text-xs">
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52605A] mb-1">Stage 1 (km)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={40}
+                    placeholder={String(marketplaceIntel.config.dispatch_stage1_radius_km)}
+                    value={stage1Km}
+                    onChange={(e) => setStage1Km(e.target.value)}
+                    className="w-20 px-2.5 py-1.5 rounded-lg border border-[#CFD6C8] bg-white font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52605A] mb-1">Stage 2 (km)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={40}
+                    placeholder={String(marketplaceIntel.config.dispatch_stage2_radius_km)}
+                    value={stage2Km}
+                    onChange={(e) => setStage2Km(e.target.value)}
+                    className="w-20 px-2.5 py-1.5 rounded-lg border border-[#CFD6C8] bg-white font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52605A] mb-1">Stage 3 Max (km)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={40}
+                    placeholder={String(marketplaceIntel.config.dispatch_stage3_radius_km)}
+                    value={stage3Km}
+                    onChange={(e) => setStage3Km(e.target.value)}
+                    className="w-20 px-2.5 py-1.5 rounded-lg border border-[#CFD6C8] bg-white font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#52605A] mb-1">Escalation Delay (s)</label>
+                  <input
+                    type="number"
+                    min={30}
+                    max={1800}
+                    placeholder={String(marketplaceIntel.config.dispatch_stage_delay_seconds)}
+                    value={stageDelaySec}
+                    onChange={(e) => setStageDelaySec(e.target.value)}
+                    className="w-24 px-2.5 py-1.5 rounded-lg border border-[#CFD6C8] bg-white font-mono text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={mktBusy}
+                  onClick={handleSaveDispatchConfig}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#183E34] text-white hover:bg-[#112D25] cursor-pointer disabled:opacity-50"
+                >
+                  Save Dispatch Config
+                </button>
+              </div>
+            )}
+
+            {marketplaceIntel.recent_policies.length > 0 && (
+              <div className="overflow-x-auto border border-[#E4E8DF] rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#F9FAF6] text-[#52605A] border-b border-[#E4E8DF] uppercase text-[10px] font-bold">
+                      <th className="py-2 px-3">Scope / Area</th>
+                      <th className="py-2 px-3">Strategy</th>
+                      <th className="py-2 px-3">Cap / Min★</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFF2EA]">
+                    {marketplaceIntel.recent_policies.slice(0, 8).map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-2 px-3">
+                          <div className="font-semibold text-[#141E1A]">{p.service_title || p.category_id || 'Service'}</div>
+                          <div className="text-[10px] text-[#52605A]">{p.city_area || 'Area'} · v{p.version} ({p.offers_count} offers)</div>
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]">{p.strategy}</td>
+                        <td className="py-2 px-3 font-mono text-[11px]">
+                          Rs {p.max_price_rs}{p.min_rating ? ` · ${p.min_rating}★` : ''}
+                        </td>
+                        <td className="py-2 px-3">
+                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#EEF4F0] text-[#183E34]">
+                            {p.status}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-[11px] text-[#52605A] max-w-xs truncate">
+                          {p.status_reason || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {marketplaceIntel.recent_evaluations.length > 0 && (
+              <div className="overflow-x-auto border border-[#E4E8DF] rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#F9FAF6] text-[#52605A] border-b border-[#E4E8DF] uppercase text-[10px] font-bold">
+                      <th className="py-2 px-3">When</th>
+                      <th className="py-2 px-3">Outcome</th>
+                      <th className="py-2 px-3">Offer Metrics</th>
+                      <th className="py-2 px-3">Deterministic Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFF2EA]">
+                    {marketplaceIntel.recent_evaluations.slice(0, 10).map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="py-2 px-3 font-mono text-[10px] text-[#52605A] whitespace-nowrap">
+                          {formatRelativeAge(ev.created_at)}
+                        </td>
+                        <td className="py-2 px-3">
+                          <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-white border border-[#DDE2D8]">
+                            {ev.outcome}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px] text-[#141E1A]">
+                          {ev.offer_price_rs ? `Rs ${ev.offer_price_rs}` : '—'}
+                          {ev.provider_rating ? ` · ${ev.provider_rating}★` : ''}
+                          {ev.distance_km != null ? ` · ${ev.distance_km.toFixed(1)} km` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-[11px] text-[#52605A] max-w-md truncate">
+                          {ev.reason}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-[#6B7A73]">
+            Apply <code className="font-mono">20261221_phase4_intelligent_marketplace.sql</code> to inspect live dispatch stages, Smart Booking policies, and audit trails.
           </p>
         )}
       </div>

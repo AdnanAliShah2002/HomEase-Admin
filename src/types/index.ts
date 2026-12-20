@@ -259,6 +259,7 @@ export interface SystemHealthSnapshot {
   ai_intelligence?: {
     ai_enabled: boolean;
     actions_enabled: boolean;
+    smart_booking_enabled?: boolean;
     monthly_cost_cents: number;
     monthly_budget_cents: number;
     monthly_requests: number;
@@ -280,6 +281,68 @@ export interface SystemHealthSnapshot {
     background_color: string;
     text_color: string;
   } | null;
+}
+
+export interface SmartBookingPolicyRecord {
+  id: string;
+  job_id: string;
+  service_title: string | null;
+  category_id: string | null;
+  city_area: string | null;
+  status: 'active' | 'executed' | 'cancelled' | 'expired' | 'failed';
+  strategy: string;
+  max_price_rs: number;
+  min_rating: number | null;
+  version: number;
+  status_reason: string | null;
+  created_by: string;
+  expires_at: string;
+  created_at: string;
+  executed_at: string | null;
+  offers_count: number;
+}
+
+export interface SmartBookingEvaluationRecord {
+  id: string;
+  policy_id: string | null;
+  job_id: string;
+  outcome: 'qualified' | 'rejected' | 'executed' | 'skipped_kill_switch' | 'expired' | 'race_lost' | 'failed';
+  reason: string;
+  offer_price_rs: number | null;
+  provider_rating: number | null;
+  distance_km: number | null;
+  computed_score: number | null;
+  created_at: string;
+}
+
+export interface MarketplaceIntelligenceSnapshot {
+  config: {
+    smart_booking_enabled: boolean;
+    dispatch_stage1_radius_km: number;
+    dispatch_stage2_radius_km: number;
+    dispatch_stage3_radius_km: number;
+    dispatch_stage_delay_seconds: number;
+  };
+  dispatch_summary: {
+    open_searching_jobs: number;
+    active_stage_1: number;
+    active_stage_2: number;
+    active_stage_3: number;
+    notified_targets_7d: number;
+  };
+  policy_counts: {
+    active: number;
+    executed: number;
+    cancelled: number;
+    expired: number;
+  };
+  assignment_breakdown_7d: {
+    manual: number;
+    fastest_available: number;
+    smart_booking: number;
+  };
+  recent_policies: SmartBookingPolicyRecord[];
+  recent_evaluations: SmartBookingEvaluationRecord[];
 }
 
 export type RealtimeSyncState = 'connecting' | 'live' | 'polling' | 'error';

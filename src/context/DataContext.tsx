@@ -19,6 +19,7 @@ import {
   JobDisputeStatus,
   JobOffer,
   JobRating,
+  MarketplaceIntelligenceSnapshot,
   ProviderStatus,
   RealtimeSyncState,
   ServiceCategory,
@@ -95,6 +96,7 @@ interface DataContextType {
   themes: AppTheme[];
   auditLogs: AdminAuditLog[];
   systemHealth: SystemHealthSnapshot | null;
+  marketplaceIntel: MarketplaceIntelligenceSnapshot | null;
   loading: boolean;
   refreshing: boolean;
   lastSynced: Date | null;
@@ -139,6 +141,14 @@ interface DataContextType {
     actions_enabled?: boolean;
     per_user_daily_limit?: number;
     monthly_budget_cents?: number;
+    reason?: string;
+  }) => Promise<ActionResult>;
+  setMarketplaceAutomationConfig: (opts: {
+    smart_booking_enabled?: boolean;
+    stage1_km?: number;
+    stage2_km?: number;
+    stage3_km?: number;
+    stage_delay_sec?: number;
     reason?: string;
   }) => Promise<ActionResult>;
   resolveAdminLabel: (adminId: string | null | undefined) => string;
@@ -346,6 +356,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [themes, setThemes] = useState<AppTheme[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [systemHealth, setSystemHealth] = useState<SystemHealthSnapshot | null>(null);
+  const [marketplaceIntel, setMarketplaceIntel] = useState<MarketplaceIntelligenceSnapshot | null>(null);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -370,6 +381,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setThemes([]);
     setAuditLogs([]);
     setSystemHealth(null);
+    setMarketplaceIntel(null);
     setLastSynced(null);
     setSyncError(null);
     setFeedWarnings([]);
@@ -408,6 +420,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           themesRes,
           auditRes,
           healthRes,
+          mktIntelRes,
         ] = await Promise.all([
           client
             .from('admin_users')
@@ -457,6 +470,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .order('created_at', { ascending: false })
             .limit(100),
           client.rpc('admin_get_system_health'),
+          client.rpc('admin_get_marketplace_intelligence'),
         ]);
 
         if (!adminsRes.error && adminsRes.data) {
@@ -657,6 +671,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSystemHealth(healthRes.data as SystemHealthSnapshot);
         } else if (healthRes.error) {
           warnings.push(`admin_get_system_health: ${healthRes.error.message}`);
+        }
+
+        if (!mktIntelRes.error && mktIntelRes.data) {
+          setMarketplaceIntel(mktIntelRes.data as MarketplaceIntelligenceSnapshot);
+        } else if (mktIntelRes.error) {
+          warnings.push(`admin_get_marketplace_intelligence: ${mktIntelRes.error.message}`);
         }
 
         setFeedWarnings(warnings);
@@ -1092,6 +1112,42 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [admin?.is_active, refreshAllData]
   );
 
+  const setMarketplaceAutomationConfig = useCallback(
+    async (opts: {
+      smart_booking_enabled?: boolean;
+      stage1_km?: number;
+      stage2_km?: number;
+      stage3_km?: number;
+      stage_delay_sec?: number;
+      reason?: string;
+    }): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_set_marketplace_automation_config', {
+        p_smart_booking_enabled: opts.smart_booking_enabled ?? null,
+        p_stage1_km: opts.stage1_km ?? null,
+        p_stage2_km: opts.stage2_km ?? null,
+        p_stage3_km: opts.stage3_km ?? null,
+        p_stage_delay_sec: opts.stage_delay_sec ?? null,
+        p_reason: opts.reason?.trim() || 'Updated marketplace automation controls',
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm marketplace automation update.',
+        };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
   const resolveAdminLabel = useCallback(
     (adminId: string | null | undefined): string => {
       if (!adminId) return '—';
@@ -1183,6 +1239,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         themes,
         auditLogs,
         systemHealth,
+        marketplaceIntel,
         loading,
         refreshing,
         lastSynced,
@@ -1200,6 +1257,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         reorderCategories,
         activateTheme,
         setAiOrchestrationConfig,
+        setMarketplaceAutomationConfig,
         resolveAdminLabel,
         metrics,
       }}

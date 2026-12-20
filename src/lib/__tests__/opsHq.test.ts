@@ -206,3 +206,19 @@ test('production source contains no demo shortcuts, embedded SQL bootstrap, or l
     }
   }
 });
+
+test('Phase 4 migration enforces $5 monthly AI budget cap, Smart Booking kill switch, and Ops HQ RPCs', () => {
+  const migrationPath = path.resolve(
+    process.cwd(),
+    'supabase/migrations/20261221_phase4_intelligent_marketplace.sql'
+  );
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+  assert.match(sql, /monthly_budget_cents\s*set default 500/i);
+  assert.match(sql, /create or replace function public\.rank_job_offers\(/i);
+  assert.match(sql, /create or replace function public\.enable_smart_booking_policy_atomic\(/i);
+  assert.match(sql, /create or replace function public\.cancel_smart_booking_policy_atomic\(/i);
+  assert.match(sql, /create or replace function public\.try_execute_smart_booking_for_job\(/i);
+  assert.match(sql, /create or replace function public\.admin_set_marketplace_automation_config\(/i);
+  assert.match(sql, /create or replace function public\.admin_get_marketplace_intelligence\(/i);
+  assert.match(sql, /check_and_reserve_ai_budget/i);
+});
