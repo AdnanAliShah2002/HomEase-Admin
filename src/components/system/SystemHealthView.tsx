@@ -24,6 +24,7 @@ export const SystemHealthView: React.FC = () => {
     syncError,
     feedWarnings,
     activateTheme,
+    setAiOrchestrationConfig,
   } = useData();
 
   const canManageThemes = canManageCatalogAndThemes(admin?.role);
@@ -32,6 +33,31 @@ export const SystemHealthView: React.FC = () => {
     message: string;
   } | null>(null);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [aiControlBusy, setAiControlBusy] = useState<boolean>(false);
+  const [aiControlFeedback, setAiControlFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const aiIntel = systemHealth?.ai_intelligence;
+
+  const handleToggleAiConfig = async (patch: { ai_enabled?: boolean; actions_enabled?: boolean }) => {
+    if (!canManageThemes || aiControlBusy) return;
+    setAiControlFeedback(null);
+    setAiControlBusy(true);
+    const res = await setAiOrchestrationConfig({
+      ...patch,
+      reason: patch.ai_enabled !== undefined
+        ? `Operations ${patch.ai_enabled ? 'enabled' : 'paused'} AI Concierge`
+        : `Operations ${patch.actions_enabled ? 'enabled' : 'paused'} Level-3 AI Action Execution`,
+    });
+    setAiControlBusy(false);
+    setAiControlFeedback(
+      res.success
+        ? { type: 'success', message: 'AI operational control updated and logged to admin_audit_logs.' }
+        : { type: 'error', message: res.error || 'Failed to update AI controls.' }
+    );
+  };
 
   const otpUsed = systemHealth?.otp_budget.paid_attempts ?? 0;
   const otpLimit = systemHealth?.otp_budget.monthly_limit ?? 200;
@@ -210,6 +236,122 @@ export const SystemHealthView: React.FC = () => {
             </p>
           )}
         </div>
+      </div>
+
+      {/* HomEase Intelligence & Agentic Controls */}
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#141E1A] flex items-center gap-2">
+              <Bot className="w-4 h-4 text-[#183E34]" />
+              <span>HomEase Intelligence &amp; Action Governance</span>
+            </h3>
+            <p className="text-xs text-[#52605A] mt-0.5">
+              Aggregate spending, execution outcomes, confirmation gates, and emergency kill switches (customer transcripts remain private).
+            </p>
+          </div>
+          {canManageThemes && aiIntel && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={aiControlBusy}
+                onClick={() => handleToggleAiConfig({ ai_enabled: !aiIntel.ai_enabled })}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                  aiIntel.ai_enabled
+                    ? 'bg-[#E9F3EE] text-[#183E34] border-[#BFD6CA] hover:bg-[#DCECE4]'
+                    : 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'
+                }`}
+              >
+                AI Concierge: {aiIntel.ai_enabled ? 'ACTIVE (Click to Pause)' : 'PAUSED (Click to Resume)'}
+              </button>
+              <button
+                type="button"
+                disabled={aiControlBusy}
+                onClick={() => handleToggleAiConfig({ actions_enabled: !aiIntel.actions_enabled })}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                  aiIntel.actions_enabled
+                    ? 'bg-[#E9F3EE] text-[#183E34] border-[#BFD6CA] hover:bg-[#DCECE4]'
+                    : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Level-3 Action Kill Switch: {aiIntel.actions_enabled ? 'ENABLED' : 'PAUSED'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {aiControlFeedback && (
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+              aiControlFeedback.type === 'success'
+                ? 'bg-[#E9F3EE] border-[#BFD6CA] text-[#183E34]'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            {aiControlFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{aiControlFeedback.message}</span>
+          </div>
+        )}
+
+        {aiIntel ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Monthly Est. Spend</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  ${(aiIntel.monthly_cost_cents / 100).toFixed(2)}
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Cap ${(aiIntel.monthly_budget_cents / 100).toFixed(2)} · {aiIntel.monthly_requests}/{aiIntel.monthly_request_limit} reqs
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">7d Success / Failed</span>
+                <span className="font-mono font-extrabold text-base text-[#183E34]">
+                  {aiIntel.successful_7d}
+                </span>
+                <span className="text-xs text-[#52605A]"> / </span>
+                <span className="font-mono font-bold text-rose-700">{aiIntel.failed_7d}</span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Rate limits: {aiIntel.rate_limited_7d} · Kill-switch: {aiIntel.kill_switched_7d}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Confirmations vs Auto</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {aiIntel.confirmation_required_7d} / {aiIntel.auto_permitted_7d}
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Level-3 confirmed: {aiIntel.level3_executed_7d}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">AI Action Mix (7d)</span>
+                <div className="flex flex-wrap gap-1 mt-1">
+                  {Object.entries(aiIntel.action_counts_7d || {}).slice(0, 4).map(([act, cnt]) => (
+                    <span
+                      key={act}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#DDE2D8] text-[#141E1A]"
+                    >
+                      {act}: {cnt}
+                    </span>
+                  ))}
+                  {Object.keys(aiIntel.action_counts_7d || {}).length === 0 && (
+                    <span className="text-[10px] text-[#78867F] italic">No calls yet</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-[#6B7A73]">
+            Apply <code className="font-mono">20261221_phase2_intelligence_engine.sql</code> to inspect live intelligence metrics.
+          </p>
+        )}
       </div>
 
       {/* Mobile Runtime Theme Control (No Auto-Seed, Single Atomic RPC) */}

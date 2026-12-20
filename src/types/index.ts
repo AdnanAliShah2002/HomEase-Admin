@@ -256,6 +256,22 @@ export interface SystemHealthSnapshot {
     requests_last_7d: number;
     per_user_daily_limit: number;
   };
+  ai_intelligence?: {
+    ai_enabled: boolean;
+    actions_enabled: boolean;
+    monthly_cost_cents: number;
+    monthly_budget_cents: number;
+    monthly_requests: number;
+    monthly_request_limit: number;
+    successful_7d: number;
+    failed_7d: number;
+    rate_limited_7d: number;
+    kill_switched_7d: number;
+    confirmation_required_7d: number;
+    auto_permitted_7d: number;
+    level3_executed_7d: number;
+    action_counts_7d: Record<string, number>;
+  };
   active_theme: {
     id: string;
     name: string;

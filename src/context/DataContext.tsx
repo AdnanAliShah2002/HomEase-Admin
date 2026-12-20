@@ -134,6 +134,13 @@ interface DataContextType {
   reorderCategories: (orderedIds: string[]) => Promise<ActionResult>;
 
   activateTheme: (themeId: string) => Promise<ActionResult>;
+  setAiOrchestrationConfig: (opts: {
+    ai_enabled?: boolean;
+    actions_enabled?: boolean;
+    per_user_daily_limit?: number;
+    monthly_budget_cents?: number;
+    reason?: string;
+  }) => Promise<ActionResult>;
   resolveAdminLabel: (adminId: string | null | undefined) => string;
 
   metrics: OpsMetrics;
@@ -1051,6 +1058,40 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [admin?.is_active, refreshAllData]
   );
 
+  const setAiOrchestrationConfig = useCallback(
+    async (opts: {
+      ai_enabled?: boolean;
+      actions_enabled?: boolean;
+      per_user_daily_limit?: number;
+      monthly_budget_cents?: number;
+      reason?: string;
+    }): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+
+      const { data, error } = await client.rpc('admin_set_ai_orchestration_config', {
+        p_ai_enabled: opts.ai_enabled ?? null,
+        p_actions_enabled: opts.actions_enabled ?? null,
+        p_per_user_daily_limit: opts.per_user_daily_limit ?? null,
+        p_monthly_budget_cents: opts.monthly_budget_cents ?? null,
+        p_reason: opts.reason?.trim() || 'Operational AI control toggle',
+      });
+
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm AI configuration update.',
+        };
+      }
+
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
   const resolveAdminLabel = useCallback(
     (adminId: string | null | undefined): string => {
       if (!adminId) return '—';
@@ -1158,6 +1199,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleCategoryActive,
         reorderCategories,
         activateTheme,
+        setAiOrchestrationConfig,
         resolveAdminLabel,
         metrics,
       }}
