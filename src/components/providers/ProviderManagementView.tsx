@@ -72,6 +72,7 @@ export const ProviderManagementView: React.FC<ProviderManagementViewProps> = ({
       pending: providers.filter((p) => p.status === 'pending').length,
       approved: providers.filter((p) => p.status === 'approved').length,
       rejected: providers.filter((p) => p.status === 'rejected').length,
+      suspended: providers.filter((p) => p.status === 'suspended').length,
     }),
     [providers]
   );
@@ -103,6 +104,7 @@ export const ProviderManagementView: React.FC<ProviderManagementViewProps> = ({
             { id: 'pending', label: 'Pending review', count: counts.pending },
             { id: 'approved', label: 'Approved', count: counts.approved },
             { id: 'rejected', label: 'Rejected', count: counts.rejected },
+            { id: 'suspended', label: 'Suspended', count: counts.suspended },
           ] as const
         ).map((tab) => {
           const active = selectedStatus === tab.id;
@@ -295,7 +297,7 @@ export const ProviderManagementView: React.FC<ProviderManagementViewProps> = ({
 
                     <td className="py-3 px-4">
                       <StatusBadge status={provider.status} />
-                      {provider.status === 'rejected' && provider.rejection_reason && (
+                      {(provider.status === 'rejected' || provider.status === 'suspended') && provider.rejection_reason && (
                         <div className="text-[10px] text-rose-700 mt-1 line-clamp-1 max-w-[160px]">
                           {provider.rejection_reason}
                         </div>

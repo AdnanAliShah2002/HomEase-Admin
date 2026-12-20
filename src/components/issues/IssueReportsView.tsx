@@ -14,7 +14,7 @@ interface IssueReportsViewProps {
 }
 
 export const IssueReportsView: React.FC<IssueReportsViewProps> = ({ onSelectJob }) => {
-  const { jobDisputes, issueReports, jobs, resolveAdminLabel, loading } = useData();
+  const { jobDisputes, issueReports, jobs, providers, customers, resolveAdminLabel, loading } = useData();
 
   const [sourceFilter, setSourceFilter] = useState<'all' | 'job_disputes' | 'issue_reports'>('all');
   const [bucketFilter, setBucketFilter] = useState<'all' | 'open' | 'in_review' | 'closed'>('all');
@@ -22,6 +22,8 @@ export const IssueReportsView: React.FC<IssueReportsViewProps> = ({ onSelectJob 
   const [activeException, setActiveException] = useState<UnifiedException | null>(null);
 
   const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
+  const providerById = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
+  const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
 
   const combined: UnifiedException[] = useMemo(() => {
     const items: UnifiedException[] = [
@@ -218,14 +220,32 @@ export const IssueReportsView: React.FC<IssueReportsViewProps> = ({ onSelectJob 
                             </div>
                           </>
                         ) : (
-                          <>
-                            <div className="font-bold text-[#141E1A] capitalize">
-                              {item.record.reporter_role}
-                            </div>
-                            <div className="font-mono text-[10px] text-[#52605A]">
-                              {item.record.reporter_id.slice(0, 8)}
-                            </div>
-                          </>
+                          (() => {
+                            const prov = providerById.get(item.record.reporter_id);
+                            const cust = customerById.get(item.record.reporter_id);
+                            const linked = item.record.job_id ? jobById.get(item.record.job_id) : undefined;
+                            const name =
+                              item.record.reporter_role === 'provider'
+                                ? prov?.full_name || linked?.provider_name || 'Provider'
+                                : cust?.full_name || linked?.customer_name || 'Customer';
+                            const phone =
+                              item.record.reporter_role === 'provider'
+                                ? prov?.phone || linked?.provider_phone
+                                : cust?.phone || linked?.customer_phone;
+                            return (
+                              <>
+                                <div className="font-bold text-[#141E1A]">
+                                  {name}{' '}
+                                  <span className="text-[10px] uppercase text-[#52605A]">
+                                    ({item.record.reporter_role})
+                                  </span>
+                                </div>
+                                <div className="font-mono text-[10px] text-[#52605A]">
+                                  {phone || item.record.reporter_id.slice(0, 8)}
+                                </div>
+                              </>
+                            );
+                          })()
                         )}
 
                         {rec.job_id && (

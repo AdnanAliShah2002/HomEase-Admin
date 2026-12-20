@@ -97,19 +97,36 @@ export const JobDetailModal: React.FC<JobDetailModalProps> = ({ job, onClose }) 
 
           {/* Description & Address */}
           <div className="bg-[#F9FAF6] p-4 rounded-xl border border-[#DDE2D8] space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#52605A]">
                 Service Scope & Location
               </span>
-              {job.urgency && (
-                <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-white border border-[#DDE2D8] text-[#183E34]">
-                  Urgency: {job.urgency}
-                </span>
-              )}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {job.dispatch_mode && (
+                  <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-[#E9F3EE] border border-[#BFD6CA] text-[#183E34]">
+                    {job.dispatch_mode.replace(/_/g, ' ')}
+                  </span>
+                )}
+                {job.is_safety_sensitive && (
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-rose-100 border border-rose-200 text-rose-900">
+                    Safety-sensitive
+                  </span>
+                )}
+                {job.urgency && (
+                  <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-white border border-[#DDE2D8] text-[#183E34]">
+                    Urgency: {job.urgency}
+                  </span>
+                )}
+              </div>
             </div>
             <p className="text-[#141E1A] leading-relaxed">
               {job.description || 'No problem description provided.'}
             </p>
+            {job.prior_service_context && (
+              <div className="text-[11px] bg-white p-2 rounded-lg border border-[#DDE2D8] text-[#183E34]">
+                <strong>Prior Memory Context:</strong> {job.prior_service_context}
+              </div>
+            )}
             <div className="pt-2 border-t border-[#E4E8DF] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-[#52605A]">
               <div className="flex items-start gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-[#183E34] shrink-0 mt-0.5" />

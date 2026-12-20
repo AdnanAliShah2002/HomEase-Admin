@@ -106,12 +106,14 @@ interface DataContextType {
 
   reviewProvider: (
     id: string,
-    decision: 'approved' | 'rejected',
+    decision: 'approved' | 'rejected' | 'suspended',
     reason?: string
   ) => Promise<ActionResult>;
   fetchSignedCnicUrls: (provider: ServiceProvider) => Promise<{
     frontUrl: string | null;
     backUrl: string | null;
+    profileUrl: string | null;
+    businessUrl: string | null;
     frontError: string | null;
     backError: string | null;
   }>;
@@ -145,7 +147,11 @@ const STALE_THRESHOLD_MS = 120_000;
 function mapProviderRow(raw: Record<string, unknown>): ServiceProvider {
   const statusRaw = String(raw.status ?? 'pending').trim().toLowerCase();
   const status: ProviderStatus =
-    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+    statusRaw === 'approved' || statusRaw === 'rejected' || statusRaw === 'suspended'
+      ? statusRaw
+      : statusRaw === 'active'
+      ? 'approved'
+      : 'pending';
 
   const categoriesRaw = raw.service_categories;
   const serviceCategories = Array.isArray(categoriesRaw)
@@ -184,6 +190,10 @@ function mapProviderRow(raw: Record<string, unknown>): ServiceProvider {
     payout_account_number: raw.payout_account_number ? String(raw.payout_account_number) : null,
     status,
     is_online: raw.is_online === true,
+    last_lat: raw.last_lat !== null && raw.last_lat !== undefined ? Number(raw.last_lat) : null,
+    last_lng: raw.last_lng !== null && raw.last_lng !== undefined ? Number(raw.last_lng) : null,
+    location_updated_at: raw.location_updated_at ? String(raw.location_updated_at) : null,
+    availability_window: raw.availability_window ? String(raw.availability_window) : null,
     consent_agreed: raw.consent_agreed !== false,
     reviewed_by: raw.reviewed_by ? String(raw.reviewed_by) : null,
     reviewed_at: raw.reviewed_at ? String(raw.reviewed_at) : null,
@@ -304,6 +314,11 @@ function mapJobRow(raw: Record<string, unknown>): Job {
     urgency: raw.urgency ? String(raw.urgency) : null,
     preferred_schedule: raw.preferred_schedule ? String(raw.preferred_schedule) : null,
     asset_name: raw.asset_name ? String(raw.asset_name) : null,
+    dispatch_mode: raw.dispatch_mode ? String(raw.dispatch_mode) : null,
+    is_safety_sensitive: raw.is_safety_sensitive === true,
+    requested_date: raw.requested_date ? String(raw.requested_date) : null,
+    preferred_time_window: raw.preferred_time_window ? String(raw.preferred_time_window) : null,
+    prior_service_context: raw.prior_service_context ? String(raw.prior_service_context) : null,
     created_at: String(raw.created_at ?? ''),
     completed_at: raw.completed_at ? String(raw.completed_at) : null,
     offers_count: offers.length,
@@ -759,7 +774,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const reviewProvider = useCallback(
     async (
       id: string,
-      decision: 'approved' | 'rejected',
+      decision: 'approved' | 'rejected' | 'suspended',
       reason?: string
     ): Promise<ActionResult> => {
       const client = getSupabaseClient();
@@ -767,17 +782,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: 'Active administrator session required.' };
       }
 
-      if (decision === 'rejected' && (!reason || reason.trim().length < 5)) {
+      if ((decision === 'rejected' || decision === 'suspended') && (!reason || reason.trim().length < 5)) {
         return {
           success: false,
-          error: 'Rejection requires a clear reason of at least 5 characters.',
+          error: `${decision === 'suspended' ? 'Suspension' : 'Rejection'} requires a clear reason of at least 5 characters.`,
         };
       }
 
       const { data, error } = await client.rpc('admin_review_provider', {
         p_provider_id: id,
         p_decision: decision,
-        p_reason: decision === 'rejected' ? reason?.trim() : null,
+        p_reason: decision === 'rejected' || decision === 'suspended' ? reason?.trim() : null,
       });
 
       if (error || !data) {
@@ -804,18 +819,26 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const fetchSignedCnicUrls = useCallback(
     async (provider: ServiceProvider) => {
-      const [frontRes, backRes] = await Promise.all([
+      const [frontRes, backRes, profileRes, businessRes] = await Promise.all([
         provider.cnic_front_url
           ? createPrivateSignedUrl('provider-documents', provider.cnic_front_url)
           : Promise.resolve({ url: null, error: null }),
         provider.cnic_back_url
           ? createPrivateSignedUrl('provider-documents', provider.cnic_back_url)
           : Promise.resolve({ url: null, error: null }),
+        provider.profile_photo_url
+          ? createPrivateSignedUrl('provider-documents', provider.profile_photo_url)
+          : Promise.resolve({ url: null, error: null }),
+        provider.business_photo_url
+          ? createPrivateSignedUrl('provider-documents', provider.business_photo_url)
+          : Promise.resolve({ url: null, error: null }),
       ]);
 
       return {
         frontUrl: frontRes.url,
         backUrl: backRes.url,
+        profileUrl: profileRes.url,
+        businessUrl: businessRes.url,
         frontError: frontRes.error,
         backError: backRes.error,
       };

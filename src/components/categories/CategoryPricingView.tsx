@@ -263,6 +263,7 @@ export const CategoryPricingView: React.FC = () => {
                   <th className="py-2.5 px-4">Default Mode</th>
                   <th className="py-2.5 px-4">Price Bounds</th>
                   <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFF2EA]">
@@ -279,7 +280,26 @@ export const CategoryPricingView: React.FC = () => {
                       {cat.reference_price_text}
                     </td>
                     <td className="py-2.5 px-4">
-                      <StatusBadge status={cat.is_active ? 'active' : 'inactive'} />
+                      <button
+                        type="button"
+                        disabled={!canEdit || busyId === cat.id}
+                        onClick={() => handleToggle(cat)}
+                        className="cursor-pointer disabled:cursor-default"
+                      >
+                        <StatusBadge status={cat.is_active ? 'active' : 'inactive'} />
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-4 text-right">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setModalState({ isOpen: true, category: cat })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#183E34] bg-[#F4F7F3] hover:bg-[#E7EFE8] border border-[#D4DFD5] cursor-pointer"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -33,12 +33,14 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
 
   const [frontCnicUrl, setFrontCnicUrl] = useState<string | null>(null);
   const [backCnicUrl, setBackCnicUrl] = useState<string | null>(null);
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(null);
+  const [businessPhotoUrl, setBusinessPhotoUrl] = useState<string | null>(null);
   const [frontError, setFrontError] = useState<string | null>(null);
   const [backError, setBackError] = useState<string | null>(null);
   const [loadingUrls, setLoadingUrls] = useState<boolean>(true);
   const [zoomedImage, setZoomedImage] = useState<{ url: string; title: string } | null>(null);
 
-  const [showRejectForm, setShowRejectForm] = useState<boolean>(false);
+  const [reviewActionMode, setReviewActionMode] = useState<'rejected' | 'suspended' | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -53,6 +55,8 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
       if (!active) return;
       setFrontCnicUrl(res.frontUrl);
       setBackCnicUrl(res.backUrl);
+      setProfilePhotoUrl(res.profileUrl);
+      setBusinessPhotoUrl(res.businessUrl);
       setFrontError(res.frontError);
       setBackError(res.backError);
       setLoadingUrls(false);
@@ -76,21 +80,22 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
     }
   };
 
-  const handleReject = async () => {
+  const handleNegativeDecision = async () => {
+    if (!reviewActionMode) return;
     setActionError(null);
     if (!rejectionReason.trim() || rejectionReason.trim().length < 5) {
-      setActionError('A rejection reason of at least 5 characters is required.');
+      setActionError('A reason of at least 5 characters is required.');
       return;
     }
 
     setSubmitting(true);
-    const result = await reviewProvider(provider.id, 'rejected', rejectionReason.trim());
+    const result = await reviewProvider(provider.id, reviewActionMode, rejectionReason.trim());
     setSubmitting(false);
 
     if (result.success) {
       onClose();
     } else {
-      setActionError(result.error || 'Server rejected provider rejection.');
+      setActionError(result.error || 'Server rejected provider review action.');
     }
   };
 
@@ -144,10 +149,10 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
             </div>
           )}
 
-          {provider.status === 'rejected' && provider.rejection_reason && (
+          {(provider.status === 'rejected' || provider.status === 'suspended') && provider.rejection_reason && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
               <div className="text-[10px] font-bold uppercase tracking-wider text-rose-900 mb-1">
-                Recorded Rejection Reason
+                {provider.status === 'suspended' ? 'Recorded Suspension Reason' : 'Recorded Rejection Reason'}
               </div>
               <p className="text-rose-950 font-medium">{provider.rejection_reason}</p>
             </div>
@@ -242,6 +247,15 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
                     </span>
                   </div>
                   <div>
+                    <span className="text-[#52605A] block text-[11px]">Presence & GPS</span>
+                    <span className="font-mono font-semibold text-[#141E1A]">
+                      {provider.is_online ? 'Online' : 'Offline'} · {provider.availability_window || 'all_day'}
+                      {provider.last_lat != null && provider.last_lng != null
+                        ? ` (${provider.last_lat.toFixed(3)}, ${provider.last_lng.toFixed(3)})`
+                        : ' (No GPS fix)'}
+                    </span>
+                  </div>
+                  <div>
                     <span className="text-[#52605A] block text-[11px]">Payout Account</span>
                     <span className="font-mono font-semibold text-[#141E1A]">
                       {provider.payout_account_number || '—'}
@@ -312,6 +326,22 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
                         err: backError,
                         raw: provider.cnic_back_url,
                       },
+                      ...(provider.profile_photo_url
+                        ? [{
+                            label: 'Profile Photo',
+                            url: profilePhotoUrl,
+                            err: null,
+                            raw: provider.profile_photo_url,
+                          }]
+                        : []),
+                      ...(provider.business_photo_url
+                        ? [{
+                            label: 'Workshop / Business Photo',
+                            url: businessPhotoUrl,
+                            err: null,
+                            raw: provider.business_photo_url,
+                          }]
+                        : []),
                     ].map((doc) => (
                       <div key={doc.label}>
                         <div className="flex items-center justify-between text-[11px] font-semibold text-[#141E1A] mb-1">
@@ -361,15 +391,15 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
                 )}
               </div>
 
-              {showRejectForm && canReview && (
+              {reviewActionMode && canReview && (
                 <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-rose-900">
-                      Mandatory Rejection Reason
+                      {reviewActionMode === 'suspended' ? 'Mandatory Suspension Reason' : 'Mandatory Rejection Reason'}
                     </span>
                     <button
                       type="button"
-                      onClick={() => setShowRejectForm(false)}
+                      onClick={() => setReviewActionMode(null)}
                       className="text-xs text-rose-700 hover:underline cursor-pointer"
                     >
                       Cancel
@@ -391,17 +421,21 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
                     rows={3}
                     value={rejectionReason}
                     onChange={(e) => setRejectionReason(e.target.value)}
-                    placeholder="Provide clear, actionable rejection reasoning..."
+                    placeholder="Provide clear, actionable reasoning..."
                     className="w-full p-2.5 text-xs bg-white border border-rose-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20"
                   />
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       disabled={submitting || rejectionReason.trim().length < 5}
-                      onClick={handleReject}
+                      onClick={handleNegativeDecision}
                       className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 disabled:opacity-50 cursor-pointer"
                     >
-                      {submitting ? 'Submitting...' : 'Confirm Rejection'}
+                      {submitting
+                        ? 'Submitting...'
+                        : reviewActionMode === 'suspended'
+                        ? 'Confirm Suspension'
+                        : 'Confirm Rejection'}
                     </button>
                   </div>
                 </div>
@@ -426,11 +460,23 @@ export const ProviderDetailModal: React.FC<ProviderDetailModalProps> = ({
               Close
             </button>
 
-            {canReview && provider.status !== 'rejected' && !showRejectForm && (
+            {canReview && provider.status === 'approved' && !reviewActionMode && (
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => setShowRejectForm(true)}
+                onClick={() => setReviewActionMode('suspended')}
+                className="px-4 py-2 text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <AlertTriangle className="w-4 h-4" />
+                <span>Suspend</span>
+              </button>
+            )}
+
+            {canReview && provider.status !== 'rejected' && !reviewActionMode && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setReviewActionMode('rejected')}
                 className="px-4 py-2 text-xs font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl flex items-center gap-1.5 cursor-pointer"
               >
                 <XCircle className="w-4 h-4" />

@@ -1,6 +1,6 @@
 export type AdminRole = 'super_admin' | 'admin' | 'reviewer';
 
-export type ProviderStatus = 'pending' | 'approved' | 'rejected';
+export type ProviderStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
 export type JobStatus =
   | 'searching'
@@ -60,6 +60,10 @@ export interface ServiceProvider {
   payout_account_number: string | null;
   status: ProviderStatus;
   is_online: boolean;
+  last_lat?: number | null;
+  last_lng?: number | null;
+  location_updated_at?: string | null;
+  availability_window?: string | null;
   consent_agreed: boolean;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -141,6 +145,11 @@ export interface Job {
   urgency: string | null;
   preferred_schedule: string | null;
   asset_name: string | null;
+  dispatch_mode?: string | null;
+  is_safety_sensitive?: boolean;
+  requested_date?: string | null;
+  preferred_time_window?: string | null;
+  prior_service_context?: string | null;
   created_at: string;
   completed_at: string | null;
   offers_count: number;

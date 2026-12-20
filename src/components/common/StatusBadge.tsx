@@ -35,6 +35,11 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
       dotColor = 'bg-rose-600';
       label = 'Rejected';
       break;
+    case 'suspended':
+      styles = 'bg-rose-100 text-rose-950 border-rose-300';
+      dotColor = 'bg-rose-800';
+      label = 'Suspended';
+      break;
 
     // Job lifecycle statuses
     case 'searching':
