@@ -260,6 +260,8 @@ export interface SystemHealthSnapshot {
     ai_enabled: boolean;
     actions_enabled: boolean;
     smart_booking_enabled?: boolean;
+    provider_copilot_enabled?: boolean;
+    provider_copilot_actions_enabled?: boolean;
     monthly_cost_cents: number;
     monthly_budget_cents: number;
     monthly_requests: number;
@@ -315,9 +317,26 @@ export interface SmartBookingEvaluationRecord {
   created_at: string;
 }
 
+export interface SchedulerRunRecord {
+  id: string;
+  trigger_source: string;
+  status: 'running' | 'success' | 'partial' | 'failed';
+  expired_policies_count: number;
+  executed_policies_count: number;
+  escalated_jobs_count: number;
+  retried_notifications_count: number;
+  http_dispatched: boolean;
+  error_message: string | null;
+  duration_ms: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
 export interface MarketplaceIntelligenceSnapshot {
   config: {
     smart_booking_enabled: boolean;
+    provider_copilot_enabled?: boolean;
+    provider_copilot_actions_enabled?: boolean;
     dispatch_stage1_radius_km: number;
     dispatch_stage2_radius_km: number;
     dispatch_stage3_radius_km: number;
@@ -343,6 +362,32 @@ export interface MarketplaceIntelligenceSnapshot {
   };
   recent_policies: SmartBookingPolicyRecord[];
   recent_evaluations: SmartBookingEvaluationRecord[];
+  scheduler?: {
+    pg_cron_installed: boolean;
+    cron_active: boolean;
+    cron_schedule: string | null;
+    last_run_at: string | null;
+    last_finished_at: string | null;
+    last_status: string | null;
+    last_error: string | null;
+    last_duration_ms: number | null;
+    expired_policies_7d: number;
+    escalated_jobs_7d: number;
+    failures_7d: number;
+    recent_runs: SchedulerRunRecord[];
+  };
+  provider_copilot?: {
+    enabled: boolean;
+    actions_enabled: boolean;
+    conversations_7d: number;
+    turns_ok_7d: number;
+    failures_7d: number;
+    confirmation_required_7d: number;
+    level3_executed_7d: number;
+    action_counts_7d: Record<string, number>;
+    provider_offers_7d: number;
+    provider_completed_7d: number;
+  };
 }
 
 export type RealtimeSyncState = 'connecting' | 'live' | 'polling' | 'error';

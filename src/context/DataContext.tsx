@@ -151,6 +151,12 @@ interface DataContextType {
     stage_delay_sec?: number;
     reason?: string;
   }) => Promise<ActionResult>;
+  setProviderCopilotConfig: (opts: {
+    copilot_enabled?: boolean;
+    copilot_actions_enabled?: boolean;
+    reason?: string;
+  }) => Promise<ActionResult>;
+  triggerMarketplaceReconciliation: (reason?: string) => Promise<ActionResult>;
   resolveAdminLabel: (adminId: string | null | undefined) => string;
 
   metrics: OpsMetrics;
@@ -1148,6 +1154,54 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [admin?.is_active, refreshAllData]
   );
 
+  const setProviderCopilotConfig = useCallback(
+    async (opts: {
+      copilot_enabled?: boolean;
+      copilot_actions_enabled?: boolean;
+      reason?: string;
+    }): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+      const { data, error } = await client.rpc('admin_set_provider_copilot_config', {
+        p_copilot_enabled: opts.copilot_enabled ?? null,
+        p_copilot_actions_enabled: opts.copilot_actions_enabled ?? null,
+        p_reason: opts.reason?.trim() || 'Updated Provider Copilot operational controls',
+      });
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Database did not confirm Provider Copilot configuration update.',
+        };
+      }
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
+  const triggerMarketplaceReconciliation = useCallback(
+    async (reason?: string): Promise<ActionResult> => {
+      const client = getSupabaseClient();
+      if (!client || !admin?.is_active) {
+        return { success: false, error: 'Active administrator session required.' };
+      }
+      const { data, error } = await client.rpc('admin_trigger_marketplace_reconciliation', {
+        p_reason: reason?.trim() || 'Manual reconciliation run from Ops HQ',
+      });
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.message || 'Could not trigger reconciliation run.',
+        };
+      }
+      await refreshAllData({ silent: true });
+      return { success: true };
+    },
+    [admin?.is_active, refreshAllData]
+  );
+
   const resolveAdminLabel = useCallback(
     (adminId: string | null | undefined): string => {
       if (!adminId) return '—';
@@ -1258,6 +1312,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activateTheme,
         setAiOrchestrationConfig,
         setMarketplaceAutomationConfig,
+        setProviderCopilotConfig,
+        triggerMarketplaceReconciliation,
         resolveAdminLabel,
         metrics,
       }}

@@ -222,3 +222,21 @@ test('Phase 4 migration enforces $5 monthly AI budget cap, Smart Booking kill sw
   assert.match(sql, /create or replace function public\.admin_get_marketplace_intelligence\(/i);
   assert.match(sql, /check_and_reserve_ai_budget/i);
 });
+
+test('Phase 5 migration sets up pg_cron scheduler, Provider Copilot kill switches, and role-isolated RPCs', () => {
+  const migrationPath = path.resolve(
+    process.cwd(),
+    'supabase/migrations/20261222_phase5_provider_copilot_scheduler.sql'
+  );
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+  assert.match(sql, /create table if not exists public\.marketplace_scheduler_runs/i);
+  assert.match(sql, /create or replace function public\.run_scheduled_marketplace_reconciliation\(/i);
+  assert.match(sql, /homease-marketplace-reconcile/i);
+  assert.match(sql, /provider_copilot_enabled boolean/i);
+  assert.match(sql, /provider_copilot_actions_enabled boolean/i);
+  assert.match(sql, /create or replace function public\.get_provider_dashboard_summary\(/i);
+  assert.match(sql, /create or replace function public\.get_provider_ranked_opportunities\(/i);
+  assert.match(sql, /create or replace function public\.advance_provider_job_status_atomic\(/i);
+  assert.match(sql, /create or replace function public\.admin_set_provider_copilot_config\(/i);
+  assert.match(sql, /create or replace function public\.admin_trigger_marketplace_reconciliation\(/i);
+});

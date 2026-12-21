@@ -27,6 +27,8 @@ export const SystemHealthView: React.FC = () => {
     activateTheme,
     setAiOrchestrationConfig,
     setMarketplaceAutomationConfig,
+    setProviderCopilotConfig,
+    triggerMarketplaceReconciliation,
   } = useData();
 
   const canManageThemes = canManageCatalogAndThemes(admin?.role);
@@ -49,8 +51,16 @@ export const SystemHealthView: React.FC = () => {
   const [stage2Km, setStage2Km] = useState<string>('');
   const [stage3Km, setStage3Km] = useState<string>('');
   const [stageDelaySec, setStageDelaySec] = useState<string>('');
+  const [copilotBusy, setCopilotBusy] = useState<boolean>(false);
+  const [copilotFeedback, setCopilotFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [schedBusy, setSchedBusy] = useState<boolean>(false);
 
   const aiIntel = systemHealth?.ai_intelligence;
+  const provCopilot = marketplaceIntel?.provider_copilot;
+  const scheduler = marketplaceIntel?.scheduler;
 
   const handleToggleAiConfig = async (patch: { ai_enabled?: boolean; actions_enabled?: boolean }) => {
     if (!canManageThemes || aiControlBusy) return;
@@ -107,6 +117,40 @@ export const SystemHealthView: React.FC = () => {
       res.success
         ? { type: 'success', message: 'Staged dispatch radii saved and logged to admin_audit_logs.' }
         : { type: 'error', message: res.error || 'Failed to save dispatch settings.' }
+    );
+  };
+
+  const handleToggleProviderCopilot = async (patch: {
+    copilot_enabled?: boolean;
+    copilot_actions_enabled?: boolean;
+  }) => {
+    if (!canManageThemes || copilotBusy) return;
+    setCopilotFeedback(null);
+    setCopilotBusy(true);
+    const res = await setProviderCopilotConfig({
+      ...patch,
+      reason: patch.copilot_enabled !== undefined
+        ? `Operations ${patch.copilot_enabled ? 'enabled' : 'paused'} Provider Copilot`
+        : `Operations ${patch.copilot_actions_enabled ? 'enabled' : 'paused'} Provider Copilot action execution`,
+    });
+    setCopilotBusy(false);
+    setCopilotFeedback(
+      res.success
+        ? { type: 'success', message: 'Provider Copilot governance flags updated and logged to admin_audit_logs.' }
+        : { type: 'error', message: res.error || 'Failed to update Provider Copilot controls.' }
+    );
+  };
+
+  const handleTriggerReconcile = async () => {
+    if (!canManageThemes || schedBusy) return;
+    setMktFeedback(null);
+    setSchedBusy(true);
+    const res = await triggerMarketplaceReconciliation('Ops HQ manual reconciliation run');
+    setSchedBusy(false);
+    setMktFeedback(
+      res.success
+        ? { type: 'success', message: 'Marketplace reconciliation executed and logged to marketplace_scheduler_runs.' }
+        : { type: 'error', message: res.error || 'Failed to run reconciliation.' }
     );
   };
 
@@ -630,6 +674,158 @@ export const SystemHealthView: React.FC = () => {
         ) : (
           <p className="text-xs text-[#6B7A73]">
             Apply <code className="font-mono">20261221_phase4_intelligent_marketplace.sql</code> to inspect live dispatch stages, Smart Booking policies, and audit trails.
+          </p>
+        )}
+      </div>
+
+      {/* Phase 5: Provider Copilot Governance & pg_cron Scheduler */}
+      <div className="bg-white rounded-2xl border border-[#DDE2D8] p-5 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-[#141E1A] flex items-center gap-2">
+              <Bot className="w-4 h-4 text-[#183E34]" />
+              <span>Provider Copilot Governance &amp; Scheduled Reconciliation</span>
+            </h3>
+            <p className="text-xs text-[#52605A] mt-0.5">
+              Provider Copilot kill switches (shared $5/mo AI cap), role-isolated confirmation telemetry, and automated <code className="font-mono">pg_cron</code> marketplace reconciliation.
+            </p>
+          </div>
+          {canManageThemes && provCopilot && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={copilotBusy}
+                onClick={() => handleToggleProviderCopilot({ copilot_enabled: !provCopilot.enabled })}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                  provCopilot.enabled
+                    ? 'bg-[#E9F3EE] text-[#183E34] border-[#BFD6CA] hover:bg-[#DCECE4]'
+                    : 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'
+                }`}
+              >
+                Provider Copilot: {provCopilot.enabled ? 'ACTIVE' : 'PAUSED'}
+              </button>
+              <button
+                type="button"
+                disabled={copilotBusy}
+                onClick={() => handleToggleProviderCopilot({ copilot_actions_enabled: !provCopilot.actions_enabled })}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                  provCopilot.actions_enabled
+                    ? 'bg-[#E9F3EE] text-[#183E34] border-[#BFD6CA] hover:bg-[#DCECE4]'
+                    : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Copilot Executions: {provCopilot.actions_enabled ? 'ACTIVE' : 'PAUSED'}
+              </button>
+              <button
+                type="button"
+                disabled={schedBusy}
+                onClick={handleTriggerReconcile}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#183E34] text-white hover:bg-[#112D25] cursor-pointer disabled:opacity-50"
+              >
+                {schedBusy ? 'Running...' : 'Run Reconcile Now'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {copilotFeedback && (
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+              copilotFeedback.type === 'success'
+                ? 'bg-[#E9F3EE] border-[#BFD6CA] text-[#183E34]'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            {copilotFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{copilotFeedback.message}</span>
+          </div>
+        )}
+
+        {provCopilot && scheduler ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Copilot Usage (7d)</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {provCopilot.conversations_7d} chats · {provCopilot.turns_ok_7d} turns
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Failures/Blocked: {provCopilot.failures_7d}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Confirmations vs Executed</span>
+                <span className="font-mono font-extrabold text-base text-[#183E34]">
+                  {provCopilot.confirmation_required_7d} req / {provCopilot.level3_executed_7d} exec
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Offers 7d: {provCopilot.provider_offers_7d} · Done: {provCopilot.provider_completed_7d}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">pg_cron Reconciler</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {scheduler.pg_cron_installed && scheduler.cron_active ? 'ACTIVE' : 'INACTIVE'} ({scheduler.cron_schedule || 'none'})
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Last: {scheduler.last_status || 'none'} ({scheduler.last_duration_ms ?? 0}ms)
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAF6] border border-[#DDE2D8]">
+                <span className="text-[11px] text-[#52605A] block">Reconciled (7d)</span>
+                <span className="font-mono font-extrabold text-base text-[#141E1A]">
+                  {scheduler.expired_policies_7d} expired · {scheduler.escalated_jobs_7d} esc
+                </span>
+                <span className="block text-[10px] font-mono text-[#52605A]">
+                  Scheduler warnings/fails: {scheduler.failures_7d}
+                </span>
+              </div>
+            </div>
+
+            {scheduler.recent_runs.length > 0 && (
+              <div className="overflow-x-auto border border-[#E4E8DF] rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#F9FAF6] text-[#52605A] border-b border-[#E4E8DF] uppercase text-[10px] font-bold">
+                      <th className="py-2 px-3">Run Time</th>
+                      <th className="py-2 px-3">Source</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">Expired / Esc / Retry</th>
+                      <th className="py-2 px-3">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EFF2EA]">
+                    {scheduler.recent_runs.slice(0, 6).map((sr) => (
+                      <tr key={sr.id}>
+                        <td className="py-2 px-3 font-mono text-[10px] text-[#52605A] whitespace-nowrap">
+                          {formatRelativeAge(sr.started_at)}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]">{sr.trigger_source}</td>
+                        <td className="py-2 px-3">
+                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#EEF4F0] text-[#183E34]">
+                            {sr.status}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]">
+                          {sr.expired_policies_count} / {sr.escalated_jobs_count} / {sr.retried_notifications_count}
+                        </td>
+                        <td className="py-2 px-3 text-[11px] text-[#52605A] max-w-xs truncate">
+                          {sr.error_message || `${sr.duration_ms}ms`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-[#6B7A73]">
+            Apply <code className="font-mono">20261222_phase5_provider_copilot_scheduler.sql</code> to inspect Provider Copilot usage &amp; scheduler telemetry.
           </p>
         )}
       </div>
