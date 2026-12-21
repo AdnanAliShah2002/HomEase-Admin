@@ -13,6 +13,7 @@ import { JobMonitoringView } from './components/jobs/JobMonitoringView';
 import { CustomerManagementView } from './components/customers/CustomerManagementView';
 import { IssueReportsView } from './components/issues/IssueReportsView';
 import { SystemHealthView } from './components/system/SystemHealthView';
+import { PublicPages, PublicRoute } from './components/public/PublicPages';
 
 const AdminContent: React.FC = () => {
   const { admin, loading } = useAuth();
@@ -101,7 +102,39 @@ const AdminContent: React.FC = () => {
   );
 };
 
+function resolvePublicRoute(pathname: string): PublicRoute | null {
+  const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (clean === '/download' || clean === '/privacy' || clean === '/delete-account') {
+    return clean;
+  }
+  return null;
+}
+
 export default function App() {
+  const [publicRoute, setPublicRoute] = useState<PublicRoute | null>(() =>
+    resolvePublicRoute(window.location.pathname)
+  );
+
+  React.useEffect(() => {
+    const onPopState = () => {
+      setPublicRoute(resolvePublicRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  if (publicRoute) {
+    return (
+      <PublicPages
+        route={publicRoute}
+        onNavigate={(path) => {
+          window.history.pushState({}, '', path);
+          setPublicRoute(resolvePublicRoute(path));
+        }}
+      />
+    );
+  }
+
   return (
     <AuthProvider>
       <DataProvider>
