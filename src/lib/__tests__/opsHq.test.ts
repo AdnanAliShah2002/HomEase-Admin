@@ -240,3 +240,20 @@ test('Phase 5 migration sets up pg_cron scheduler, Provider Copilot kill switche
   assert.match(sql, /create or replace function public\.admin_set_provider_copilot_config\(/i);
   assert.match(sql, /create or replace function public\.admin_trigger_marketplace_reconciliation\(/i);
 });
+
+test('Phase 5.2 release-hardening migration enforces security_invoker view, fail-closed $5 budget, atomic Smart Booking job RPC, lease claims, and offer version locks', () => {
+  const migrationPath = path.resolve(
+    process.cwd(),
+    'supabase/migrations/20261223_phase5_release_hardening_final.sql'
+  );
+  const sql = fs.readFileSync(migrationPath, 'utf8');
+  assert.match(sql, /create table if not exists public\.public_provider_directory/i);
+  assert.match(sql, /with\s*\(\s*security_invoker\s*=\s*true\s*\)/i);
+  assert.match(sql, /monthly_budget_cents\s+set\s+default\s+500/i);
+  assert.match(sql, /'ai_config_unavailable'::text/i);
+  assert.match(sql, /create or replace function public\.create_job_with_smart_booking_atomic\(/i);
+  assert.match(sql, /create or replace function public\.claim_ai_action_confirmation_atomic\(/i);
+  assert.match(sql, /create or replace function public\.finalize_ai_action_confirmation_atomic\(/i);
+  assert.match(sql, /p_expected_offer_id\s+uuid\s+default\s+null/i);
+  assert.match(sql, /p_expected_version\s+int\s+default\s+null/i);
+});
