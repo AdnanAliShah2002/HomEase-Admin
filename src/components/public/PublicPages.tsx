@@ -22,7 +22,10 @@ interface PublicPagesProps {
 }
 
 const APP_LINKS = {
-  androidApkBuildUrl: 'https://github.com/AdnanAliShah2002/HomEase/actions',
+  androidApkReleaseUrl:
+    'https://e236oigzmi0sc16b.public.blob.vercel-storage.com/releases/HomEase-v1.0-release.apk',
+  androidApkDebugUrl:
+    'https://e236oigzmi0sc16b.public.blob.vercel-storage.com/releases/HomEase-v1.0-debug-exhibition.apk',
   googlePlayUrl: '', // Populate with https://play.google.com/store/apps/details?id=com.fyntryx.homease once Play Console enrollment completes
   iosTestFlightUrl: '', // Populate with https://testflight.apple.com/join/... once Apple Developer Program enrollment completes
 };
@@ -122,14 +125,22 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ route, onNavigate }) =
 
                 <div className="pt-2 flex flex-wrap gap-3">
                   <a
-                    href={APP_LINKS.androidApkBuildUrl}
-                    target="_blank"
-                    rel="noreferrer"
+                    href={APP_LINKS.androidApkReleaseUrl}
+                    download="HomEase-v1.0-release.apk"
                     className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#FF9368] text-[#153C30] font-bold text-sm hover:opacity-95 transition-opacity"
                   >
                     <Download className="w-4 h-4" />
-                    Android APK (Exhibition Build)
+                    Download Android APK (v1.0 Signed Release · 151 MB)
                     <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+
+                  <a
+                    href={APP_LINKS.androidApkDebugUrl}
+                    download="HomEase-v1.0-debug-exhibition.apk"
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white/15 text-white font-semibold text-xs border border-white/25 hover:bg-white/20 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#FF9368]" />
+                    Exhibition Upgrade APK (Debug Keystore · 160 MB)
                   </a>
 
                   {APP_LINKS.googlePlayUrl ? (
@@ -215,9 +226,9 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ route, onNavigate }) =
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-[#52605A] leading-relaxed">
                 <div className="p-4 rounded-xl bg-[#FAF9F5] border border-[#E5E8E1] space-y-1.5">
                   <div className="font-bold text-[#192A24]">Android (`com.fyntryx.homease`)</div>
-                  <p>1. Download the signed Android APK (`homease-debug-apk` from CI or USB build).</p>
-                  <p>2. Open the APK on Android or install via USB: <code className="text-[#153C30]">adb install -r app-release.apk</code>.</p>
-                  <p>3. Allow installation from your browser or file manager if prompted.</p>
+                  <p>1. Tap <strong>Download Android APK (v1.0 Signed Release)</strong> above — direct HTTPS download, no login required.</p>
+                  <p>2. Open the downloaded <code className="text-[#153C30]">HomEase-v1.0-release.apk</code> on your Android phone (allow browser/Files APK install if prompted), or via USB: <code className="text-[#153C30]">adb install -r HomEase-v1.0-release.apk</code>.</p>
+                  <p>3. Use the Exhibition Upgrade APK only if replacing an earlier debug-signed install without uninstalling first.</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#FAF9F5] border border-[#E5E8E1] space-y-1.5">
                   <div className="font-bold text-[#192A24]">iOS (`com.fyntryx.homease.ios`)</div>
