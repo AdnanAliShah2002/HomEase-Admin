@@ -13,6 +13,7 @@ import {
   PhoneCall,
   Lock,
 } from 'lucide-react';
+import { HomEaseBrandMark, HomEaseWordmark } from '../common/BrandMark';
 
 export type PublicRoute = '/download' | '/privacy' | '/delete-account';
 
@@ -52,10 +53,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ route, onNavigate }) =
             onClick={go('/download')}
             className="flex items-center gap-2.5 text-[#153C30] font-bold tracking-tight"
           >
-            <span className="w-9 h-9 rounded-xl bg-[#153C30] text-[#FAF9F5] flex items-center justify-center font-extrabold text-base">
-              H
-            </span>
-            <span className="text-lg">HomEase</span>
+            <HomEaseBrandMark size={32} variant="standard" className="shrink-0" />
+            <HomEaseWordmark height={17} color="#153C30" />
             <span className="hidden sm:inline text-xs font-medium text-[#52605A] ml-1">
               Understand · Resolve · Remember
             </span>

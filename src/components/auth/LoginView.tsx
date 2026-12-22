@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, Mail, ShieldCheck, AlertCircle, ArrowRight, ServerCrash } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { HomEaseBrandMark } from '../common/BrandMark';
 
 export const LoginView: React.FC = () => {
   const { login, runtimeStatus, authError } = useAuth();
@@ -38,9 +39,7 @@ export const LoginView: React.FC = () => {
     <div className="min-h-screen bg-[#F5F6F1] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-[#141E1A]">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <div className="flex items-center justify-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-[#183E34] text-[#F5F6F1] flex items-center justify-center font-bold text-xl tracking-tight shadow-sm">
-            H
-          </div>
+          <HomEaseBrandMark size={44} variant="reversed" tile />
           <div>
             <div className="text-lg font-extrabold tracking-tight text-[#141E1A]">
               HomEase Operations HQ

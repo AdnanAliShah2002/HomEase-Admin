@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ActiveTab } from '../../types';
 import { useData } from '../../context/DataContext';
+import { HomEaseBrandMark, HomEaseWordmark } from '../common/BrandMark';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -96,11 +97,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="w-64 h-full bg-[#142B24] text-[#D8E2DC] flex flex-col shrink-0 border-r border-[#1F3E35] select-none">
       <div className="px-5 py-4 border-b border-[#204238] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#F5F6F1] text-[#183E34] flex items-center justify-center font-extrabold text-base">
-            H
-          </div>
-          <div>
-            <div className="text-sm font-bold text-white tracking-tight">HomEase</div>
+          <HomEaseBrandMark size={32} variant="reversed" className="shrink-0" />
+          <div className="space-y-0.5">
+            <HomEaseWordmark height={14} color="#FAF9F5" />
             <div className="text-[10px] font-semibold uppercase tracking-widest text-[#94B0A2]">
               Operations HQ
             </div>
